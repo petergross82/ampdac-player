@@ -1,0 +1,11 @@
+build/
+build-rpm/
+*.o
+*.so
+.idea/
+.vscode/
+dist/
+volumio/ampdac/bin/
+moode/ampdac/bin/
+__pycache__/
+*.pyc

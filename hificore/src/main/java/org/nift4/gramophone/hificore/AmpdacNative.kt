@@ -1,0 +1,28 @@
+package org.nift4.gramophone.hificore
+
+import java.nio.ByteBuffer
+
+/** JNI bindings for libampdac. The caller keeps the UsbDeviceConnection that owns [fd]. */
+object AmpdacNative {
+    const val PCM_S16LE = 0
+    const val PCM_S32LE = 1
+    const val PCM_F32LE = 2
+    const val PCM_S24_3LE = 3
+
+    const val ERR_TIMEOUT = -9
+
+    init {
+        System.loadLibrary("hificore")
+    }
+
+    external fun open(fd: Int): Long
+    external fun configurePcm(session: Long, rate: Int, channels: Int, format: Int, volume: Float): Int
+    external fun start(session: Long): Int
+    external fun hold(hold: Boolean)
+    external fun write(session: Long, buffer: ByteBuffer, position: Int, length: Int): Int
+    external fun drop(session: Long): Int
+    external fun setVolume(session: Long, volume: Float)
+    external fun close(session: Long)
+    external fun resetFd(fd: Int): Int
+    external fun lastError(): String
+}

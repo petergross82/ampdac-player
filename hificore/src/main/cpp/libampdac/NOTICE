@@ -1,0 +1,13 @@
+libampdac is a Linux userspace extract of the USB Audio Class 2 isochronous
+path from Audiophile Music Player.
+
+Upstream (MIT):
+  https://github.com/androidexpert35/Audiophile-Music-Player
+
+The files under native/ are that project's UAC2 engine (descriptor parser,
+clock control, ISO pool, DSD/DoP formatters, teardown). This repository does
+not include the Android app, JNI, FFmpeg decoder, or UI.
+
+Linux-specific work in this tree (ampdac C ABI, CLI, kernel unbind, ALSA
+plugin, udev) is MIT, copyright petergross82, and lives beside those
+sources so the library can be built without the Android Gradle project.
