@@ -63,6 +63,11 @@ void set_log_sink(JNIEnv *env, jobject sink) {
     g_sink = env->NewGlobalRef(sink);
     jclass cls = env->GetObjectClass(sink);
     g_line = env->GetMethodID(cls, "line", "(Ljava/lang/String;)V");
+    if (g_line == nullptr) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteGlobalRef(g_sink);
+        g_sink = nullptr;
+    }
 }
 
 }  // namespace
