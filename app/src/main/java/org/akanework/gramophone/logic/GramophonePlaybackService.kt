@@ -112,6 +112,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -122,6 +123,7 @@ import org.akanework.gramophone.R
 import org.akanework.gramophone.logic.ui.MeiZuLyricsMediaNotificationProvider
 import org.akanework.gramophone.logic.ui.isManualNotificationUpdate
 import org.akanework.gramophone.logic.utils.AmpdacCall
+import org.akanework.gramophone.logic.utils.AmpdacLog
 import org.akanework.gramophone.logic.utils.AmpdacUsb
 import org.akanework.gramophone.logic.utils.exoplayer.AmpdacAudioOutput
 import org.akanework.gramophone.logic.utils.AfFormatInfo
@@ -185,6 +187,29 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         /** True after the user presses pause, until they press play themselves. */
         @Volatile
         var userPaused = false
+
+        /**
+         * False until the on-screen player starts playback in this process.
+         * Opening the app must not treat a system or notification resume as Play.
+         */
+        @Volatile
+        var playbackStartedByUser = false
+
+        /**
+         * The TV launcher can deliver the OK that opened the app as a click on
+         * Play or on the first song. Ignore Play until that launch input is gone.
+         */
+        private const val LAUNCH_GUARD_MS = 1_200L
+        @Volatile
+        private var launchGuardUntil = 0L
+
+        fun armLaunchGuard() {
+            launchGuardUntil = SystemClock.elapsedRealtime() + LAUNCH_GUARD_MS
+        }
+
+        fun launchGuardActive(): Boolean {
+            return SystemClock.elapsedRealtime() < launchGuardUntil
+        }
 
         /** True while any activity of this process is started (visible). */
         @Volatile
@@ -430,6 +455,7 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
             handler.post {
                 val player = endedWorkaroundPlayer ?: return@post
                 Log.i(TAG, "USB permission granted, playWhenReady=${player.playWhenReady}")
+                AmpdacLog.log("USB permission granted, playWhenReady=${player.playWhenReady}")
                 // The dialog is shown only after Play. Yes means that play
                 // request continues, even if the dialog briefly covered the
                 // player and the box treated that as leaving.
@@ -440,12 +466,16 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
                     player.prepare()
                 }
                 player.play()
-                playbackHandler.post { AmpdacAudioOutput.retryOpen() }
+                playbackHandler.post {
+                    // Pause during the KA17 open must win over this retry.
+                    if (!userPaused) AmpdacAudioOutput.retryOpen()
+                }
             }
         }
         AmpdacUsb.onPermissionDenied = {
             handler.post {
                 Log.i(TAG, "USB permission refused, playback stays stopped")
+                AmpdacLog.log("USB permission refused, playback stays stopped")
                 userPaused = true
                 endedWorkaroundPlayer?.pause()
             }
@@ -457,6 +487,10 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         // A fresh process must not resume audio. Only the in-app button or the
         // notification play control may clear this.
         userPaused = true
+        playbackStartedByUser = false
+        AmpdacUsb.playAsked = false
+        armLaunchGuard()
+        AmpdacLog.log("service start usb=${AmpdacUsb.enabled(this)}")
         Log.i(TAG, "USB background hold=${keepsDacWhenInBackground(this)}")
         qb = QueueBoard(this)
         setListener(this)
@@ -595,6 +629,8 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         player.exoPlayer.addAnalyticsListener(afFormatTracker)
         player.exoPlayer.addAnalyticsListener(this)
         player.exoPlayer.setShuffleOrder(CircularShuffleOrder(player, 0, 0, Random.nextLong()))
+        // Fresh process stays paused. Play is the only command that may ask for the DAC.
+        player.pause()
         AmpdacCall.watch(this, player)
         lastPlayedManager = LastPlayedManager(this, player)
         lastPlayedManager.allowSavingState = false
@@ -780,11 +816,19 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
                         } catch (e: IllegalSeekPositionException) {
                             Log.e(TAG, "failed to restore", e)
                         }
-                        // Leave the player idle. prepare() would open the DAC
-                        // and play the prefill before the user presses play.
+                        // Prefill stays silent and the DAC stays closed until play().
+                        endedWorkaroundPlayer?.prepare()
                     }
                 } else
                     lastPlaylistLoaded.complete(Unit)
+            }
+        }
+        scope.launch(Dispatchers.Default) {
+            lastPlaylistLoaded.await()
+            gramophoneApplication.reader.songListFlow.collect { songs ->
+                withContext(Dispatchers.Main) {
+                    applyCueSplit(songs)
+                }
             }
         }
         scope.launch(Dispatchers.Default) {
@@ -1066,8 +1110,12 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
             restart = !rgAp.setBoostGain(boostGain) || restart
         }
         if (key == "ampdac_usb") {
-            if (prefs.getBoolean("ampdac_usb", false) && controller?.playWhenReady == true) {
-                org.akanework.gramophone.logic.utils.AmpdacUsb.requestPermission(this)
+            if (prefs.getBoolean("ampdac_usb", false) &&
+                playbackStartedByUser &&
+                controller?.playWhenReady == true
+            ) {
+                AmpdacUsb.playAsked = true
+                AmpdacUsb.requestPermission(this)
             }
             val browser = controller
             if (browser != null && browser.mediaItemCount > 0) {
@@ -1477,12 +1525,32 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         if (playerCommand == Player.COMMAND_PLAY_PAUSE && userPaused &&
             endedWorkaroundPlayer?.playWhenReady != true
         ) {
+            if (launchGuardActive()) {
+                Log.i(TAG, "ignore launch play from ${controller.packageName}")
+                AmpdacLog.log("ignore launch play from ${controller.packageName}")
+                return SessionResult.RESULT_ERROR_INVALID_STATE
+            }
             if (!isUserPlayController(controller) || !acceptsPlayAfterUserPause(controller)) {
                 Log.i(TAG, "ignore automatic play from ${controller.packageName}")
+                AmpdacLog.log("ignore automatic play from ${controller.packageName}")
+                return SessionResult.RESULT_ERROR_INVALID_STATE
+            }
+            // A fresh process may restore the last queue. Play, and the USB
+            // permission dialog, wait until the on-screen player asks.
+            if (!playbackStartedByUser && !isInAppController(controller)) {
+                Log.i(TAG, "ignore launch play from ${controller.packageName}")
+                AmpdacLog.log("ignore launch play from ${controller.packageName}")
                 return SessionResult.RESULT_ERROR_INVALID_STATE
             }
             prefs.edit { putBoolean(PREF_SUPPRESS_AUTOPLAY, false) }
             userPaused = false
+            playbackStartedByUser = true
+            AmpdacUsb.playAsked = true
+            AmpdacLog.log(
+                "accept play from ${controller.packageName} " +
+                    "inApp=${isInAppController(controller)}"
+            )
+            if (AmpdacUsb.enabled(this)) AmpdacUsb.requestPermission(this)
         }
         return SessionResult.RESULT_SUCCESS
     }
@@ -1567,10 +1635,14 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         playWhenReady: Boolean,
         reason: @Player.PlayWhenReadyChangeReason Int
     ) {
-        if (playWhenReady && userPaused) {
+        AmpdacLog.log(
+            "playWhenReady=$playWhenReady reason=$reason userPaused=$userPaused " +
+                "guard=${launchGuardActive()} playAsked=${AmpdacUsb.playAsked}"
+        )
+        if (playWhenReady && (userPaused || launchGuardActive())) {
             Log.i(TAG, "undo resume after user pause")
             handler.post {
-                if (userPaused) endedWorkaroundPlayer?.pause()
+                if (userPaused || launchGuardActive()) endedWorkaroundPlayer?.pause()
             }
             return
         }
@@ -1579,7 +1651,9 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
             ensureForeignPlaybackWatch()
         } else if (playWhenReady) {
             userPaused = false
-            if (AmpdacUsb.enabled(this)) AmpdacUsb.requestPermission(this)
+            if (playbackStartedByUser && AmpdacUsb.playAsked && AmpdacUsb.enabled(this)) {
+                AmpdacUsb.requestPermission(this)
+            }
         }
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
             this.endedWorkaroundPlayer?.exoPlayer?.pauseAtEndOfMediaItems = false
@@ -1989,6 +2063,66 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
                 )
             }
         }
+    }
+
+    /**
+     * Last queue or a file opened on its own can still be the unsplit album
+     * image. Once the library has the cue tracks, put them in the player
+     * before Play so the queue is already split.
+     */
+    private fun applyCueSplit(songs: List<MediaItem>) {
+        val player = endedWorkaroundPlayer ?: return
+        if (player.mediaItemCount == 0 || player.playWhenReady) return
+        val current = List(player.mediaItemCount) { player.getMediaItemAt(it) }
+        val expanded = ArrayList<MediaItem>(current.size)
+        var newIndex = 0
+        var newPos = player.currentPosition
+        val currentIndex = player.currentMediaItemIndex
+        var changed = false
+        current.forEachIndexed { index, item ->
+            val tracks = cueTracksFor(item, songs)
+            if (tracks.size != 1 || tracks[0].mediaId != item.mediaId) changed = true
+            if (index < currentIndex) {
+                newIndex += tracks.size
+            } else if (index == currentIndex && tracks.size >= 2 &&
+                !item.mediaId.contains(":cue:")
+            ) {
+                val posUs = newPos * 1000
+                val hit = tracks.indexOfFirst { track ->
+                    val start = track.clippingConfiguration.startPositionUs
+                    val end = track.clippingConfiguration.endPositionUs
+                    posUs >= start && (end == C.TIME_END_OF_SOURCE || posUs < end)
+                }.coerceAtLeast(0)
+                newIndex += hit
+                val startMs = tracks[hit].clippingConfiguration.startPositionUs / 1000
+                newPos = (newPos - startMs).coerceAtLeast(0)
+            }
+            expanded.addAll(tracks)
+        }
+        if (!changed) return
+        Log.i(TAG, "cue split: ${current.size} -> ${expanded.size} items")
+        player.setMediaItems(
+            expanded,
+            newIndex,
+            newPos,
+            player.currentTitle ?: "",
+            player.currentIsPinned,
+            player.currentIsOriginal,
+            false,
+            player.repeatMode,
+            player.shuffleModeEnabled,
+            null,
+            player.playbackParameters,
+        )
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+    private fun cueTracksFor(item: MediaItem, songs: List<MediaItem>): List<MediaItem> {
+        if (item.mediaId.contains(":cue:")) return listOf(item)
+        val id = item.mediaId.toMediaStoreId() ?: return listOf(item)
+        val prefix = "MediaStore:$id:cue:"
+        val tracks = songs.filter { it.mediaId.startsWith(prefix) }
+        return if (tracks.size >= 2) tracks else listOf(item)
     }
 
     private suspend fun mapMediaItemsForFavorites(mediaItems: List<MediaItem>): List<MediaItem> {

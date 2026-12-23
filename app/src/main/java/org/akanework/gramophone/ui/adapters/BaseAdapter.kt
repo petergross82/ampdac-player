@@ -474,9 +474,8 @@ abstract class BaseAdapter<T : Any>(
     protected open fun getPinnedOrder(item: T): Int {
         return 0
     }
-    protected open fun technicalOf(item: T): String? = null
     private fun subTitleOf(item: T): String {
-        val base = if (sorter.sortingHelper.canGetArtist())
+        return if (sorter.sortingHelper.canGetArtist())
             sorter.sortingHelper.getArtist(item) ?: context.getString(R.string.unknown_artist)
         else if (sorter.sortingHelper.canGetSize()) {
             val s = sorter.sortingHelper.getSize(item)
@@ -484,8 +483,6 @@ abstract class BaseAdapter<T : Any>(
                 R.plurals.songs, s, s
             )
         } else "null"
-        val tech = technicalOf(item)?.takeIf { it.isNotBlank() } ?: return base
-        return "$base\n$tech"
     }
 
     protected open fun coverOf(item: T): Uri? {

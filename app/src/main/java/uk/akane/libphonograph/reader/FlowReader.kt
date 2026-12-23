@@ -281,12 +281,19 @@ class FlowReader(
     ): ReaderResult {
         return Reader.assembleLibrary(
             context,
-            snapshot.songs,
-            snapshot.hidden,
+            CueSheet.expandSnapshot(context, snapshot.songs),
+            CueSheet.expandSnapshot(context, snapshot.hidden),
             blackListSet,
             whiteListSet,
             shouldUseEnhancedCoverReading,
         )
+    }
+
+    /** Changes when cue sheets become readable, so an unsplit snapshot is not reused. */
+    private fun cueAccess(): String {
+        val allFiles = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+            Environment.isExternalStorageManager()
+        return if (allFiles) "2a" else "2m"
     }
 
     private fun hiddenOf(result: ReaderResult): List<MediaItem> {
@@ -397,7 +404,8 @@ class FlowReader(
     ): ReaderResult {
         LibraryStore.attach(context)
         val fingerprint = LibraryStore.fingerprint(
-            minSongLengthSeconds, blackListSet, whiteListSet, shouldUseEnhancedCoverReading
+            minSongLengthSeconds, blackListSet, whiteListSet, shouldUseEnhancedCoverReading,
+            cueAccess(),
         )
         val snapshot = LibraryStore.load(fingerprint)
         if (!full && snapshot != null) {
@@ -546,6 +554,7 @@ class FlowReader(
                                                             blackListSet,
                                                             whiteListSet,
                                                             shouldUseEnhancedCoverReading,
+                                                            cueAccess(),
                                                         )
                                                         if (!full) {
                                                             val started = System.currentTimeMillis()

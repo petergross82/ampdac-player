@@ -544,4 +544,13 @@
     <string name="reverse_order">Инвертировать порядок</string>
     <string name="settings_ampdac">USB ЦАП (libampdac)</string>
     <string name="settings_ampdac_summary">Стерео PCM на USB-ЦАП через libampdac. Выключено — обычный вывод Android, ЦАП отпускается.</string>
+    <string name="settings_ampdac_log">Журнал USB-ЦАП</string>
+    <string name="settings_ampdac_log_summary">Сохранить gramophone-dac.txt в «Загрузки» и отправить.</string>
+    <string name="dac_log_saved">Файл gramophone-dac.txt в «Загрузках»</string>
+    <string name="dac_log_save_failed">Не удалось записать gramophone-dac.txt в «Загрузки»</string>
+    <string name="dac_log_share">Журнал ЦАП</string>
+    <string name="dac_recover_channel">USB ЦАП</string>
+    <string name="dac_recover_title">Переподключите USB-ЦАП</string>
+    <string name="dac_recover_text">Плеер остановился, пока держал ЦАП, и система его не получила обратно. Отключите ЦАП и подключите снова.</string>
+    <string name="dac_recover_ok">Понятно</string>
 </resources>

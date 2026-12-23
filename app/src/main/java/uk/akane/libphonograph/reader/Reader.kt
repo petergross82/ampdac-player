@@ -58,10 +58,6 @@ import uk.akane.libphonograph.items.Date
 import uk.akane.libphonograph.items.EXTRA_ADD_DATE
 import uk.akane.libphonograph.items.EXTRA_ALBUM_ID
 import uk.akane.libphonograph.items.EXTRA_ARTIST_ID
-import uk.akane.libphonograph.items.EXTRA_AUDIO_LABEL
-import uk.akane.libphonograph.items.EXTRA_BITRATE
-import uk.akane.libphonograph.items.EXTRA_BIT_DEPTH
-import uk.akane.libphonograph.items.EXTRA_SAMPLE_RATE
 import uk.akane.libphonograph.items.EXTRA_CD_TRACK_NUMBER
 import uk.akane.libphonograph.items.EXTRA_FILE
 import uk.akane.libphonograph.items.EXTRA_HD_ARTWORK_URI
@@ -129,9 +125,6 @@ internal object Reader {
             MediaStore.Audio.Media.DATE_MODIFIED,
             MediaStore.Audio.Media.SIZE
         ).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                add(MediaStore.MediaColumns.BITRATE)
-            }
             if (hasImprovedMediaStore()) {
                 add(MediaStore.Audio.Media.GENRE)
                 add(MediaStore.Audio.Media.GENRE_ID)
@@ -283,11 +276,6 @@ internal object Reader {
             val albumIdColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             val artistIdColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST_ID)
             val mimeTypeColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
-            val bitrateColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                it.getColumnIndex(MediaStore.MediaColumns.BITRATE)
-            } else {
-                -1
-            }
             val discNumberColumn = it.getColumnIndexOrNull(MediaStore.Audio.Media.DISC_NUMBER)
             val trackNumberColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
             val genreColumn = if (hasImprovedMediaStore())
@@ -380,12 +368,6 @@ internal object Reader {
                 val albumId = it.getLongOrNullIfThrow(albumIdColumn)
                 val artistId = it.getLongOrNullIfThrow(artistIdColumn)
                 val mimeType = it.getStringOrNull(mimeTypeColumn) // is null for directories
-                val storeBitrate = if (bitrateColumn >= 0) {
-                    it.getIntOrNullIfThrow(bitrateColumn)?.takeIf { rate -> rate > 0 }
-                } else {
-                    null
-                }
-                val facts = AudioFacts.probe(pathFile, mimeType, storeBitrate)
                 var discNumber = discNumberColumn?.let { col -> it.getIntOrNullIfThrow(col) }
                 var trackNumber = it.getIntOrNullIfThrow(trackNumberColumn)
                 var cdTrackNumber =
@@ -494,12 +476,6 @@ internal object Reader {
                                 putParcelable(EXTRA_HD_ARTWORK_URI, imgUri.buildUpon()
                                     .appendQueryParameter("hd", "1").build())
                                 putString(EXTRA_FILE, path)
-                                if (facts.label.isNotEmpty()) {
-                                    putString(EXTRA_AUDIO_LABEL, facts.label)
-                                }
-                                facts.sampleRateHz?.let { rate -> putInt(EXTRA_SAMPLE_RATE, rate) }
-                                facts.bitDepth?.let { depth -> putInt(EXTRA_BIT_DEPTH, depth) }
-                                facts.bitrateBps?.let { rate -> putInt(EXTRA_BITRATE, rate) }
                             })
                             .build(),
                     ).build()

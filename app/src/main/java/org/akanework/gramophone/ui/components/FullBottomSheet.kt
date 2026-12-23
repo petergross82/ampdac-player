@@ -128,8 +128,6 @@ import org.akanework.gramophone.logic.utils.AudioFormatDetector
 import org.akanework.gramophone.logic.utils.AudioFormatDetector.AudioFormatInfo
 import org.akanework.gramophone.logic.utils.AudioFormatDetector.AudioQuality
 import org.akanework.gramophone.logic.utils.AudioFormatDetector.SpatialFormat
-import uk.akane.libphonograph.items.audioLine
-import uk.akane.libphonograph.reader.AudioFacts
 import uk.akane.libphonograph.reader.codecLabel
 import org.akanework.gramophone.logic.utils.CalculationUtils
 import org.akanework.gramophone.logic.utils.ColorUtils
@@ -169,7 +167,7 @@ class FullBottomSheet
     private var isUserTracking = false
     private var runnableRunning = false
     private var firstTime = false
-    private var enableQualityInfo = false
+    private var enableQualityInfo = true
 
     private val prefs = PreferenceManager.getDefaultSharedPreferences(context.applicationContext)
     private var currentFormat: AudioFormatDetector.AudioFormats? = null
@@ -230,7 +228,6 @@ class FullBottomSheet
             if (enableQualityInfo)
                 AudioFormatDetector.detectAudioFormat(currentFormat) else null
         )
-        showFileFacts(instance?.currentMediaItem)
     }
     var visibilityDueToLyrics: Int = VISIBLE
         set(value) {
@@ -255,7 +252,6 @@ class FullBottomSheet
     private val bottomSheetFullCover: TransformableImageView
     private val bottomSheetFullTitle: TextView
     private val bottomSheetFullSubtitle: TextView
-    private val bottomSheetFullFacts: TextView
     private val bottomSheetFullControllerButton: MaterialButton
     private val bottomSheetFullNextButton: MaterialButton
     private val bottomSheetFullPreviousButton: MaterialButton
@@ -283,7 +279,6 @@ class FullBottomSheet
         bottomSheetFullCover = findViewById(R.id.full_sheet_cover)
         bottomSheetFullTitle = findViewById(R.id.full_song_name)
         bottomSheetFullSubtitle = findViewById(R.id.full_song_artist)
-        bottomSheetFullFacts = findViewById(R.id.full_audio_facts)
         bottomSheetFullPreviousButton = findViewById(R.id.sheet_previous_song)
         bottomSheetFullControllerButton = findViewById(R.id.sheet_mid_button)
         bottomSheetFullNextButton = findViewById(R.id.sheet_next_song)
@@ -687,7 +682,7 @@ class FullBottomSheet
             }
         }
         if (key == null || key == "audio_quality_info") {
-            enableQualityInfo = prefs.getBooleanStrict("audio_quality_info", false)
+            enableQualityInfo = prefs.getBooleanStrict("audio_quality_info", true)
             updateQualityIndicators(
                 if (enableQualityInfo)
                     AudioFormatDetector.detectAudioFormat(currentFormat) else null
@@ -1456,29 +1451,10 @@ class FullBottomSheet
                 mediaItem?.mediaMetadata?.artist ?: context.getString(R.string.unknown_artist),
                 skipAnimation = firstTime
             )
-            showFileFacts(mediaItem)
             updateDuration()
         } else {
             bottomSheetFullCover.dispose()
-            showFileFacts(null)
         }
-    }
-
-    private fun showFileFacts(mediaItem: MediaItem?) {
-        val line = mediaItem?.mediaMetadata?.audioLine ?: liveFileFacts()
-        bottomSheetFullFacts.text = line
-        bottomSheetFullFacts.visibility = if (line.isNullOrBlank()) GONE else VISIBLE
-    }
-
-    private fun liveFileFacts(): String? {
-        val info = AudioFormatDetector.detectAudioFormat(currentFormat) ?: return null
-        val line = AudioFacts(
-            codecLabel(info.mimeType).orEmpty(),
-            info.sampleRate,
-            info.bitDepth,
-            info.bitrate?.takeIf { it in 1..Int.MAX_VALUE }?.toInt(),
-        ).line()
-        return line.ifBlank { null }
     }
 
     override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {

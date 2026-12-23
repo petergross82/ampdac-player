@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.media3.common.util.Log
 import androidx.preference.PreferenceManager
+import org.akanework.gramophone.logic.utils.AmpdacLog
 
 /** Finds a UAC streaming device and asks the system for permission to claim it. */
 object AmpdacUsb {
@@ -37,6 +38,13 @@ object AmpdacUsb {
     @Volatile
     var awaitingPermission = false
         private set
+
+    /**
+     * Exclusive access is asked only after Play. Opening the app, restoring
+     * the queue, or preparing a track must leave this false.
+     */
+    @Volatile
+    var playAsked = false
 
     private var receiver: BroadcastReceiver? = null
 
@@ -83,6 +91,7 @@ object AmpdacUsb {
                 )
                 awaitingPermission = false
                 Log.i(TAG, "USB permission granted=$granted")
+                AmpdacLog.log("USB permission granted=$granted")
                 if (granted) onPermissionGranted?.invoke()
                 else onPermissionDenied?.invoke()
             }
@@ -108,12 +117,22 @@ object AmpdacUsb {
     }
 
     fun requestPermission(context: Context) {
+        AmpdacLog.caller(
+            "requestPermission playAsked=$playAsked awaiting=$awaitingPermission"
+        )
+        if (!playAsked) {
+            awaitingPermission = false
+            Log.i(TAG, "USB permission waits for Play")
+            AmpdacLog.log("USB permission waits for Play")
+            return
+        }
         val app = context.applicationContext
         val usb = app.getSystemService<UsbManager>() ?: return
         val device = find(usb)
         if (device == null) {
             awaitingPermission = false
             Log.i(TAG, "no audio DAC to claim, attached=${usb.deviceList.size}")
+            AmpdacLog.log("no audio DAC to claim, attached=${usb.deviceList.size}")
             usb.deviceList.values.forEach {
                 Log.i(
                     TAG,
@@ -126,30 +145,45 @@ object AmpdacUsb {
         }
         if (usb.hasPermission(device)) {
             awaitingPermission = false
+            AmpdacLog.log("USB permission already granted for ${device.productName}")
             return
         }
-        if (awaitingPermission) return
+        if (awaitingPermission) {
+            AmpdacLog.log("USB permission dialog already on screen")
+            return
+        }
         if (!isPlaybackCandidate(device)) {
             awaitingPermission = false
             Log.i(TAG, "skip non-audio USB ${device.productName}")
+            AmpdacLog.log("skip non-audio USB ${device.productName}")
             return
         }
         Log.i(TAG, "request USB permission for ${device.productName}")
+        AmpdacLog.log(
+            "show USB permission dialog for ${device.productName} " +
+                "vid=${device.vendorId} pid=${device.productId} " +
+                "ifaces=${device.interfaceCount}"
+        )
         awaitingPermission = true
         val intent = Intent(ACTION).setPackage(app.packageName)
         val pending = PendingIntentCompat.getBroadcast(
             app, 0xADC0, intent, PendingIntent.FLAG_UPDATE_CURRENT, true
         ) ?: return
         usb.requestPermission(device, pending)
+        AmpdacLog.log("usb.requestPermission sent")
     }
 
     fun open(context: Context): Pair<UsbDevice, UsbDeviceConnection> {
+        if (!AmpdacRecover.awaitReady()) {
+            throw IllegalStateException("USB DAC is still returning to Android")
+        }
         val usb = context.applicationContext.getSystemService<UsbManager>()
             ?: throw IllegalStateException("USB manager unavailable")
         val device = find(usb) ?: throw IllegalStateException("No USB DAC connected")
         if (!usb.hasPermission(device)) {
             // Opening the output must not raise the dialog by itself. Play asks,
             // and a refusal leaves the DAC with the system.
+            AmpdacLog.log("open refused, USB DAC permission required")
             throw IllegalStateException("USB DAC permission required")
         }
         if (!hasStreamingInterface(device)) {

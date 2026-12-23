@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import org.akanework.gramophone.logic.getFile
 import org.akanework.gramophone.logic.hasScopedStorageV1
 import org.akanework.gramophone.logic.queryWithPending
 import org.nift4.mediastorecompat.MediaStoreCompat
@@ -205,6 +206,40 @@ internal object CueSheet {
         if (items.size < 2) return null
         Log.i(TAG, "${audio.name}: ${items.size} cue tracks")
         return items
+    }
+
+    /**
+     * A snapshot saved before the cue sheets could be read still holds one
+     * song per album image. Split those files again from the sheets on disk.
+     */
+    fun expandSnapshot(context: Context, songs: List<MediaItem>): List<MediaItem> {
+        if (songs.none { !it.mediaId.contains(":cue:") && it.getFile() != null }) return songs
+        val index = load(context)
+        val out = ArrayList<MediaItem>(songs.size)
+        var changed = false
+        for (song in songs) {
+            if (song.mediaId.contains(":cue:")) {
+                out.add(song)
+                continue
+            }
+            val file = song.getFile()
+            val parent = file?.parentFile
+            val id = song.mediaId.removePrefix("MediaStore:").substringBefore(':').toLongOrNull()
+            if (file == null || parent == null || id == null || !song.mediaId.startsWith("MediaStore:")) {
+                out.add(song)
+                continue
+            }
+            val expanded = expand(
+                context, song, id, parent, file, song.mediaMetadata.durationMs, index
+            )
+            if (expanded != null) {
+                out.addAll(expanded)
+                changed = true
+            } else {
+                out.add(song)
+            }
+        }
+        return if (changed) out else songs
     }
 
     private fun clip(

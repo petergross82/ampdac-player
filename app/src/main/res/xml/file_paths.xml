@@ -4,6 +4,9 @@
         name="logs"
         path="SelfLog" />
     <cache-path
+        name="daclogs"
+        path="DacLog" />
+    <cache-path
         name="crashes"
         path="CrashLog" />
 </paths>

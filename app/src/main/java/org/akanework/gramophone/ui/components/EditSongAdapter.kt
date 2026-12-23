@@ -44,7 +44,6 @@ import org.akanework.gramophone.logic.dpToPx
 import org.akanework.gramophone.logic.ui.MyRecyclerView
 import org.akanework.gramophone.logic.ui.placeholderScaleToFit
 import org.akanework.gramophone.logic.utils.convertDurationToTimeStamp
-import uk.akane.libphonograph.items.audioLine
 
 // Like SongAdapter, but without layouts, sorting, or flows; instead supporting drag, swipe & remove
 abstract class EditSongAdapter(
@@ -65,13 +64,11 @@ abstract class EditSongAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = getItem(position)
         holder.songName.text = item.mediaMetadata.title
-        val artist = if (showDuration) context.getString(
+        holder.songArtist.text = if (showDuration) context.getString(
             R.string.artist_time,
             item.mediaMetadata.durationMs?.convertDurationToTimeStamp(),
             item.mediaMetadata.artist ?: context.getString(R.string.unknown_artist)
         ) else item.mediaMetadata.artist ?: context.getString(R.string.unknown_artist)
-        val tech = item.mediaMetadata.audioLine
-        holder.songArtist.text = if (tech.isNullOrBlank()) artist else "$artist\n$tech"
         holder.songCover.load(item.mediaMetadata.artworkUri) {
             placeholderScaleToFit(getCoverFallback(position))
             crossfade(true)

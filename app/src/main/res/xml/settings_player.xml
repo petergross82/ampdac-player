@@ -68,7 +68,7 @@
             android:widgetLayout="@layout/preference_switch_widget" />
 
         <SwitchPreferenceCompat
-            android:defaultValue="false"
+            android:defaultValue="true"
             android:icon="@drawable/ic_high_res"
             android:key="audio_quality_info"
             android:layout="@layout/preference_switch"

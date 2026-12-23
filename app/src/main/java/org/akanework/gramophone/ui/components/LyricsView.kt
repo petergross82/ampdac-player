@@ -124,6 +124,7 @@ class LyricsView(context: Context, attrs: AttributeSet?) : FrameLayout(context, 
             }
 
             override fun setPlayWhenReady(play: Boolean) {
+                if (play && GramophonePlaybackService.launchGuardActive()) return
                 (context as MainActivity).getPlayer()?.playWhenReady = play
             }
 

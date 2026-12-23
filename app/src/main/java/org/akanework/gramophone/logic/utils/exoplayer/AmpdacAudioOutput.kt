@@ -14,6 +14,8 @@ import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import org.akanework.gramophone.logic.GramophonePlaybackService
+import org.akanework.gramophone.logic.utils.AmpdacLog
+import org.akanework.gramophone.logic.utils.AmpdacRecover
 import org.akanework.gramophone.logic.utils.AmpdacUsb
 import org.nift4.gramophone.hificore.AmpdacNative
 import java.nio.ByteBuffer
@@ -81,7 +83,7 @@ class AmpdacSwitchingAudioOutputProvider(
 class AmpdacAudioOutput private constructor(
     private val appContext: Context,
     private val config: AudioOutputProvider.OutputConfig,
-    private var session: Long,
+    @Volatile private var session: Long,
     private var connection: android.hardware.usb.UsbDeviceConnection?,
 ) : ExtendedAudioOutput {
     private val listeners = CopyOnWriteArrayList<AudioOutput.Listener>()
@@ -93,28 +95,25 @@ class AmpdacAudioOutput private constructor(
     private var anchorElapsedNs = 0L
     private var playing = false
     private var advancingReported = false
-    private var released = false
+    @Volatile private var released = false
     /** Silence until play(). Prefill during prepare() must not reach the DAC. */
     @Volatile private var holding = true
-    private var startRequested = false
+    @Volatile private var startRequested = false
     /** After the first play(), a pause must not keep filling the ring. */
     private var playedOnce = false
     private var nextOpenAttemptNs = 0L
+    /** USB open can take seconds on KA17. Pause must not wait for that. */
+    private val openLock = Any()
 
     override fun play() {
         if (suppressReopen) return
-        synchronized(gate) {
-            if (released) return
-            startRequested = true
-            holding = false
-            playedOnce = true
-            if (session == 0L && !reopenLocked(hold = false)) return
-            AmpdacNative.hold(false)
-            anchorPositionUs = positionUsLocked()
-            anchorElapsedNs = System.nanoTime()
-            playing = true
-        }
-        if (!advancingReported) {
+        if (released) return
+        startRequested = true
+        holding = false
+        playedOnce = true
+        if (session == 0L && !ensureOpen()) return
+        applyPlayState()
+        if (!advancingReported && playing) {
             advancingReported = true
             val now = System.currentTimeMillis()
             listeners.forEach { it.onPositionAdvancing(now) }
@@ -122,13 +121,13 @@ class AmpdacAudioOutput private constructor(
     }
 
     override fun pause() {
-        // Take the same lock as play(). Otherwise a play() already inside the
-        // lock clears the silence hold after this pause and the DAC keeps going
-        // while the player still says it is paused.
+        // Set the flags before taking any lock. KA17 open holds openLock for
+        // about two seconds; pause() used to wait, then retryAfterPermission()
+        // started the stream the user had already stopped.
+        startRequested = false
+        holding = true
+        AmpdacNative.hold(true)
         synchronized(gate) {
-            startRequested = false
-            holding = true
-            AmpdacNative.hold(true)
             if (released) return
             anchorPositionUs = positionUsLocked()
             playing = false
@@ -142,19 +141,17 @@ class AmpdacAudioOutput private constructor(
     ): Boolean {
         val remaining = buffer.remaining()
         if (remaining == 0) return true
+        if (released) {
+            throw AudioOutput.WriteException(AmpdacNative.ERR_TIMEOUT, true)
+        }
+        // The exclusive-access dialog can make the first claim fail. Keep
+        // trying from the playback thread once the user has allowed it.
+        if (session == 0L && wantsPlay() && !suppressReopen && ensureOpen()) {
+            applyPlayState()
+        }
         val written = synchronized(gate) {
             if (released) {
                 throw AudioOutput.WriteException(AmpdacNative.ERR_TIMEOUT, true)
-            }
-            // The exclusive-access dialog can make the first claim fail. Keep
-            // trying from the playback thread once the user has allowed it.
-            if (session == 0L && startRequested && !holding && !suppressReopen &&
-                reopenLocked(hold = false)
-            ) {
-                AmpdacNative.hold(false)
-                anchorPositionUs = positionUsLocked()
-                anchorElapsedNs = System.nanoTime()
-                playing = true
             }
             // Hold only silences the USB callback. The ring still accepts
             // audio: ExoPlayer pauses the sink while it rebuffers, and
@@ -194,13 +191,15 @@ class AmpdacAudioOutput private constructor(
     }
 
     override fun release() {
-        val notify = synchronized(gate) {
-            if (released) {
-                false
-            } else {
-                if (openOutput === this) openOutput = null
-                closeSession()
-                true
+        val notify = synchronized(openLock) {
+            synchronized(gate) {
+                if (released) {
+                    false
+                } else {
+                    if (openOutput === this) openOutput = null
+                    closeSession()
+                    true
+                }
             }
         }
         if (notify) listeners.forEach { it.onReleased() }
@@ -211,9 +210,11 @@ class AmpdacAudioOutput private constructor(
         startRequested = false
         holding = true
         AmpdacNative.hold(true)
-        synchronized(gate) {
-            if (released) return
-            detachUsb()
+        synchronized(openLock) {
+            synchronized(gate) {
+                if (released) return
+                detachUsb()
+            }
         }
     }
 
@@ -228,6 +229,7 @@ class AmpdacAudioOutput private constructor(
         val reopen = held != null &&
             !GramophonePlaybackService.keepsDacWhenInBackground(appContext)
         held?.close()
+        if (held != null) AmpdacRecover.markReleased(appContext)
         if (reopen) {
             // The box HAL keeps the old pcm open after the card comes back,
             // and every write fails with ENODEV until that stream is closed.
@@ -238,15 +240,30 @@ class AmpdacAudioOutput private constructor(
     }
 
     private fun retryAfterPermission() {
+        if (released || session != 0L) return
+        // The dialog can pause the sink before the user answers. Yes is
+        // still the play request, unless pause arrived after the grant.
+        if (GramophonePlaybackService.userPaused) return
+        startRequested = true
+        holding = false
+        playedOnce = true
+        nextOpenAttemptNs = 0L
+        if (!ensureOpen()) return
+        applyPlayState()
+    }
+
+    private fun wantsPlay(): Boolean {
+        return startRequested && !holding && !GramophonePlaybackService.userPaused
+    }
+
+    private fun applyPlayState() {
         synchronized(gate) {
-            if (released || session != 0L) return
-            // The dialog can pause the sink before the user answers. Yes is
-            // still the play request, so claim the DAC even if pause() ran.
-            startRequested = true
-            holding = false
-            playedOnce = true
-            nextOpenAttemptNs = 0L
-            if (!reopenLocked(hold = false)) return
+            if (released || session == 0L) return
+            if (!wantsPlay()) {
+                AmpdacNative.hold(true)
+                playing = false
+                return
+            }
             AmpdacNative.hold(false)
             anchorPositionUs = positionUsLocked()
             anchorElapsedNs = System.nanoTime()
@@ -254,18 +271,32 @@ class AmpdacAudioOutput private constructor(
         }
     }
 
-    private fun reopenLocked(hold: Boolean): Boolean {
+    private fun ensureOpen(): Boolean {
+        synchronized(openLock) {
+            if (released) return false
+            if (session != 0L) return true
+            return reopenUsb()
+        }
+    }
+
+    private fun reopenUsb(): Boolean {
         val now = System.nanoTime()
         if (now < nextOpenAttemptNs) return false
+        var claimed: android.hardware.usb.UsbDeviceConnection? = null
+        var next = 0L
         return try {
-            AmpdacNative.hold(hold)
+            AmpdacNative.hold(true)
+            AmpdacLog.log("claim DAC rate=${config.sampleRate} encoding=${config.encoding}")
             val (device, reopened) = AmpdacUsb.open(appContext)
+            claimed = reopened
+            AmpdacRecover.markHeld(appContext)
             val format = pcmFormat(config.encoding)
                 ?: throw IllegalStateException("PCM format")
             val channels = Integer.bitCount(config.channelMask)
-            val next = AmpdacNative.open(reopened.fileDescriptor)
+            next = AmpdacNative.open(reopened.fileDescriptor)
             if (next == 0L) {
                 reopened.close()
+                AmpdacRecover.markReleased(appContext)
                 Log.e(TAG, AmpdacNative.lastError())
                 nextOpenAttemptNs = System.nanoTime() + 500_000_000L
                 return false
@@ -276,17 +307,31 @@ class AmpdacAudioOutput private constructor(
                 val error = AmpdacNative.lastError()
                 AmpdacNative.close(next)
                 reopened.close()
+                AmpdacRecover.markReleased(appContext)
                 Log.e(TAG, error)
                 nextOpenAttemptNs = System.nanoTime() + 500_000_000L
                 return false
             }
-            AmpdacNative.hold(hold)
-            session = next
-            connection = reopened
+            synchronized(gate) {
+                if (released) {
+                    AmpdacNative.close(next)
+                    reopened.close()
+                    AmpdacRecover.markReleased(appContext)
+                    return false
+                }
+                session = next
+                connection = reopened
+            }
+            claimed = null
+            next = 0L
             nextOpenAttemptNs = 0L
+            AmpdacNative.hold(!wantsPlay())
             Log.i(TAG, "USB DAC reopened ${device.productName}")
             true
         } catch (error: Throwable) {
+            if (next != 0L) AmpdacNative.close(next)
+            claimed?.close()
+            if (claimed != null) AmpdacRecover.markReleased(appContext)
             nextOpenAttemptNs = System.nanoTime() + 500_000_000L
             Log.e(TAG, "USB DAC reopen failed", error)
             false
@@ -438,79 +483,24 @@ class AmpdacAudioOutput private constructor(
             val stale = synchronized(gate) {
                 val previous = openOutput
                 openOutput = null
-                previous?.closeSession()
                 previous
             }
+            if (stale != null) {
+                synchronized(stale.openLock) {
+                    synchronized(gate) { stale.closeSession() }
+                }
+            }
             stale?.listeners?.forEach { it.onReleased() }
-            val format = pcmFormat(config.encoding)
-                ?: throw IllegalStateException("libampdac does not play this PCM encoding")
-            val channels = Integer.bitCount(config.channelMask)
-            if (channels != 2) {
+            if (pcmFormat(config.encoding) == null) {
+                throw IllegalStateException("libampdac does not play this PCM encoding")
+            }
+            if (Integer.bitCount(config.channelMask) != 2) {
                 throw IllegalStateException("libampdac plays stereo only")
             }
-            val claimed = try {
-                claim(context, config, format, channels)
-            } catch (error: IllegalStateException) {
-                // No permission yet: the system dialog is up. Keep the output so
-                // play() can claim the DAC once the user allows it.
-                if (error.message?.contains("permission") != true) throw error
-                Log.i(TAG, "waiting for USB permission")
-                null
-            }
-            val created = if (claimed == null) {
-                AmpdacAudioOutput(context.applicationContext, config, 0L, null)
-            } else {
-                AmpdacAudioOutput(
-                    context.applicationContext, config, claimed.first, claimed.second
-                )
-            }
+            // prepare() builds the sink. The DAC itself is claimed on play().
+            val created = AmpdacAudioOutput(context.applicationContext, config, 0L, null)
             synchronized(gate) { openOutput = created }
             return created
-        }
-
-        private fun claim(
-            context: Context,
-            config: AudioOutputProvider.OutputConfig,
-            format: Int,
-            channels: Int
-        ): Pair<Long, android.hardware.usb.UsbDeviceConnection> {
-            AmpdacNative.hold(true)
-            val (device, connection) = AmpdacUsb.open(context)
-            val session = AmpdacNative.open(connection.fileDescriptor)
-            if (session == 0L) {
-                val error = AmpdacNative.lastError()
-                connection.close()
-                throw IllegalStateException(
-                    if (error.isBlank()) "ampdac_open_fd failed" else error
-                )
-            }
-            if (AmpdacNative.configurePcm(
-                    session, config.sampleRate, channels, format, 1f
-                ) != 0 || AmpdacNative.start(session) != 0
-            ) {
-                val error = AmpdacNative.lastError()
-                AmpdacNative.close(session)
-                connection.close()
-                throw IllegalStateException(
-                    if (error.isBlank()) "ampdac_start failed" else error
-                )
-            }
-            // The stream is up, but prepare() writes prefill before play().
-            // Hold that as silence until the user actually starts playback.
-            AmpdacNative.hold(true)
-            Log.i(
-                TAG,
-                "USB DAC ${device.productName} ${config.sampleRate} Hz ${encodingName(config.encoding)}"
-            )
-            return session to connection
-        }
-
-        private fun encodingName(encoding: Int): String = when (encoding) {
-            C.ENCODING_PCM_16BIT -> "16-bit"
-            C.ENCODING_PCM_24BIT -> "24-bit"
-            C.ENCODING_PCM_32BIT -> "32-bit"
-            C.ENCODING_PCM_FLOAT -> "float"
-            else -> "encoding $encoding"
         }
 
         private fun pcmFormat(encoding: Int): Int? = when (encoding) {

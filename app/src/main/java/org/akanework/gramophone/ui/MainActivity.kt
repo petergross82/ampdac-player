@@ -40,6 +40,7 @@ import android.os.StrictMode
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.Choreographer
+import android.view.KeyEvent
 import android.view.SearchEvent
 import android.view.ViewGroup
 import android.widget.ProgressBar
@@ -87,6 +88,8 @@ import org.akanework.gramophone.logic.dpToPx
 import org.akanework.gramophone.logic.enableEdgeToEdgeProperly
 import org.akanework.gramophone.logic.getBooleanStrict
 import org.akanework.gramophone.logic.GramophonePlaybackService
+import org.akanework.gramophone.logic.utils.AmpdacLog
+import org.akanework.gramophone.logic.utils.AmpdacRecover
 import org.akanework.gramophone.logic.gramophoneApplication
 import org.akanework.gramophone.logic.hasAudioPermission
 import org.akanework.gramophone.logic.hasScopedStorageV2
@@ -143,6 +146,7 @@ class MainActivity : BaseActivity() {
     private var pendingDeleteRequest: Bundle? = null
     private var pendingMarkIsFavoriteRequest: Bundle? = null
     private var askedForCueAccess = false
+    private var dacRecoverDialogShown = false
     private var rescannedAfterCueAccess = false
 
     fun updateLibrary(smartScanFirst: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
@@ -166,8 +170,12 @@ class MainActivity : BaseActivity() {
      */
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.i("MainActivity", "onCreate($intent)")
+        AmpdacLog.log("activity create action=${intent?.action}")
         installSplashScreen().setKeepOnScreenCondition { !ready }
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            GramophonePlaybackService.armLaunchGuard()
+        }
         lifecycle.addObserver(controllerViewModel)
         enableEdgeToEdgeProperly()
         if (savedInstanceState?.containsKey("AddToPlaylistPendingRequest") == true) {
@@ -780,15 +788,34 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    /**
+     * The TV launcher delivers the OK key-up that opened the app to this
+     * window. That release must not click Play or the first song.
+     */
+    private var sawActivateKeyDown = false
+
     override fun onResume() {
         super.onResume()
+        sawActivateKeyDown = false
+        AmpdacLog.log("activity resume")
+        AmpdacRecover.bindActivity(this)
         if (askedForCueAccess && !rescannedAfterCueAccess &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             Environment.isExternalStorageManager()
         ) {
             rescannedAfterCueAccess = true
-            updateLibrary()
+            updateLibrary(fullRebuild = true)
         }
+    }
+
+    fun showDacRecoverDialog() {
+        if (dacRecoverDialogShown || isFinishing) return
+        dacRecoverDialogShown = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dac_recover_title)
+            .setMessage(R.string.dac_recover_text)
+            .setPositiveButton(R.string.dac_recover_ok, null)
+            .show()
     }
 
     private fun requestCueFileAccess() {
@@ -857,6 +884,30 @@ class MainActivity : BaseActivity() {
             hide(supportFragmentManager.fragments.last())
             add(R.id.container, frag.apply { args?.let { arguments = Bundle().apply(it) } })
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val activate = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == KeyEvent.KEYCODE_ENTER ||
+            event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+            event.keyCode == KeyEvent.KEYCODE_BUTTON_A ||
+            event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+            event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        if (activate && GramophonePlaybackService.launchGuardActive()) {
+            Log.i("MainActivity", "ignore launch key ${event.keyCode}")
+            AmpdacLog.log("ignore launch key ${event.keyCode} action=${event.action}")
+            return true
+        }
+        if (activate) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                sawActivateKeyDown = true
+            } else if (event.action == KeyEvent.ACTION_UP && !sawActivateKeyDown) {
+                Log.i("MainActivity", "ignore launch key ${event.keyCode}")
+                AmpdacLog.log("ignore launch key ${event.keyCode} action=${event.action}")
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onUserLeaveHint() {

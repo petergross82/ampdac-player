@@ -20,6 +20,7 @@ package org.akanework.gramophone.ui.fragments.settings
 import android.os.Bundle
 import androidx.preference.Preference
 import org.akanework.gramophone.R
+import org.akanework.gramophone.logic.utils.AmpdacLog
 import org.akanework.gramophone.logic.utils.PostAmpAudioOutputProvider
 import org.akanework.gramophone.ui.fragments.BasePreferenceFragment
 import org.akanework.gramophone.ui.fragments.BaseSettingsActivity
@@ -39,6 +40,9 @@ class AudioSettingsFragment : BasePreferenceFragment() {
         when (preference.key) {
             "replaygain" -> {
                 startActivity(ReplayGainSettingsActivity::class.java)
+            }
+            "ampdac_log" -> {
+                AmpdacLog.share(requireActivity())
             }
         }
         return super.onPreferenceTreeClick(preference)

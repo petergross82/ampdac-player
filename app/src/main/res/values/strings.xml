@@ -233,6 +233,15 @@
     <string name="settings_player_options_summary">Output quality, playback behavior</string>
     <string name="settings_ampdac">USB DAC (libampdac)</string>
     <string name="settings_ampdac_summary">Send stereo PCM to a USB DAC through libampdac. Off uses Android output and releases the DAC.</string>
+    <string name="settings_ampdac_log">USB DAC log</string>
+    <string name="settings_ampdac_log_summary">Save gramophone-dac.txt to Downloads and share it.</string>
+    <string name="dac_log_saved">File gramophone-dac.txt is in Downloads</string>
+    <string name="dac_log_save_failed">Could not write gramophone-dac.txt to Downloads</string>
+    <string name="dac_log_share">USB DAC log</string>
+    <string name="dac_recover_channel">USB DAC</string>
+    <string name="dac_recover_title">Reconnect the USB DAC</string>
+    <string name="dac_recover_text">The player stopped while it held the DAC, and Android did not get it back. Unplug the DAC and plug it in again.</string>
+    <string name="dac_recover_ok">OK</string>
     <!-- Settings category about customizing UI (currently disabled). Title -->
     <string name="settings_customization">Customization</string>
     <!-- Settings category about customizing UI (currently disabled). Subtext -->

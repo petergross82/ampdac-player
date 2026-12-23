@@ -44,7 +44,6 @@ import org.akanework.gramophone.logic.toLocaleString
 import org.akanework.gramophone.logic.toMediaStoreId
 import org.akanework.gramophone.logic.ui.placeholderScaleToFit
 import org.akanework.gramophone.logic.utils.CalculationUtils.convertDurationToTimeStamp
-import uk.akane.libphonograph.items.audioLine
 
 class DetailDialogFragment : BaseFragment(false) {
 
@@ -103,8 +102,7 @@ class DetailDialogFragment : BaseFragment(false) {
                 (mediaMetadata.releaseYear ?: mediaMetadata.recordingYear)?.toLocaleString()
         }
         mediaMetadata.durationMs?.let { durationTextView.text = convertDurationToTimeStamp(it) }
-        mimeTypeTextView.text = mediaMetadata.audioLine
-            ?: mediaItem.localConfiguration?.mimeType ?: "(null)"
+        mimeTypeTextView.text = mediaItem.localConfiguration?.mimeType ?: "(null)"
         pathTextView.text = mediaItem.getFile()?.path
             ?: mediaItem.requestMetadata.mediaUri?.toString() ?: "(null)"
         val context = requireContext().applicationContext

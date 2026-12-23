@@ -203,6 +203,9 @@ open class BaseDecorAdapter<T : AdapterFragment.BaseInterface<*>>(
             popupMenu.show()
         }
         holder.playAll.setOnClickListener {
+            if (org.akanework.gramophone.logic.GramophonePlaybackService.launchGuardActive()) {
+                return@setOnClickListener
+            }
             if (adapter is SongAdapter) {
                 val controller = adapter.getActivity().getPlayer()
                 val songList = adapter.getSongList()
@@ -236,6 +239,9 @@ open class BaseDecorAdapter<T : AdapterFragment.BaseInterface<*>>(
             }
         }
         holder.shuffleAll.setOnClickListener {
+            if (org.akanework.gramophone.logic.GramophonePlaybackService.launchGuardActive()) {
+                return@setOnClickListener
+            }
             ShortcutManagerCompat.reportShortcutUsed(context, "shuffle_all")
             if (adapter is SongAdapter) {
                 val songList = adapter.getSongList()

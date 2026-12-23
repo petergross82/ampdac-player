@@ -17,11 +17,13 @@
 
 package org.akanework.gramophone.ui.adapters
 
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.Animation
 import android.view.animation.AnimationUtils
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
@@ -32,6 +34,9 @@ import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import coil3.dispose
+import coil3.load
+import coil3.request.crossfade
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -48,6 +53,7 @@ import kotlinx.coroutines.withContext
 import me.zhanghai.android.fastscroll.PopupTextProvider
 import org.akanework.gramophone.R
 import org.akanework.gramophone.logic.comparators.SupportComparator
+import org.akanework.gramophone.logic.dpToPx
 import org.akanework.gramophone.logic.emitOrDie
 import org.akanework.gramophone.logic.getStringStrict
 import org.akanework.gramophone.logic.ui.DefaultItemHeightHelper
@@ -328,6 +334,7 @@ class DetailedFolderAdapter(
             newItemPosition: Int,
         ) = oldList[oldItemPosition].folderList.size == newList[newItemPosition].folderList.size
                 && oldList[oldItemPosition].songList.size == newList[newItemPosition].songList.size
+                && oldList[oldItemPosition].albumCover() == newList[newItemPosition].albumCover()
     }
 
     private fun update(invertedDirection: Boolean, doUpdate: () -> Unit) {
@@ -498,6 +505,7 @@ class DetailedFolderAdapter(
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
             val item = folderList[position]
+            holder.bindCover(item)
             holder.folderName.text = item.folderName
             holder.folderSubtitle.text =
                 activity.resources.getQuantityString(
@@ -529,6 +537,7 @@ class DetailedFolderAdapter(
         FolderCardAdapter(frag) {
 
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            holder.bindCover(null)
             holder.folderName.text = frag.mainActivity.getString(R.string.upper_folder)
             holder.folderSubtitle.text = ""
             holder.itemView.setOnClickListener {
@@ -563,6 +572,7 @@ class DetailedFolderAdapter(
 
         override fun onViewRecycled(holder: ViewHolder) {
             holder.itemView.setOnClickListener(null)
+            holder.bindCover(null)
             super.onViewRecycled(holder)
         }
 
@@ -577,6 +587,51 @@ class DetailedFolderAdapter(
         ) : RecyclerView.ViewHolder(view) {
             val folderName: TextView = view.findViewById(R.id.title)
             val folderSubtitle: TextView = view.findViewById(R.id.subtitle)
+            val cover: ImageView = view.findViewById(R.id.cover)
+            private val iconPad = 10.dpToPx(view.context)
+            private var coverCandidates: List<Uri> = emptyList()
+            private var coverIndex = 0
+
+            fun bindCover(node: FileNode?) {
+                cover.dispose()
+                coverCandidates = node?.albumCoverCandidates().orEmpty()
+                coverIndex = 0
+                showFolderIcon()
+                loadNextCover()
+            }
+
+            private fun loadNextCover() {
+                if (coverIndex >= coverCandidates.size) {
+                    showFolderIcon()
+                    return
+                }
+                val uri = coverCandidates[coverIndex]
+                cover.tag = uri
+                cover.load(uri) {
+                    crossfade(true)
+                    listener(
+                        onSuccess = { _, _ ->
+                            if (cover.tag == uri) {
+                                cover.imageTintList = null
+                                cover.setPadding(0, 0, 0, 0)
+                            }
+                        },
+                        onError = { _, _ ->
+                            if (cover.tag == uri) {
+                                coverIndex++
+                                loadNextCover()
+                            }
+                        },
+                    )
+                }
+            }
+
+            private fun showFolderIcon() {
+                cover.tag = null
+                cover.setPadding(iconPad, iconPad, iconPad, iconPad)
+                cover.scaleType = ImageView.ScaleType.CENTER_CROP
+                cover.setImageResource(R.drawable.ic_folder)
+            }
         }
     }
 }

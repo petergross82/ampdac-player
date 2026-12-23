@@ -41,7 +41,6 @@ import org.akanework.gramophone.R
 import org.akanework.gramophone.logic.playOrPause
 import org.akanework.gramophone.logic.startAnimation
 import org.akanework.gramophone.ui.MainActivity
-import uk.akane.libphonograph.items.audioLine
 
 class PreviewBottomSheet(
     context: Context,
@@ -57,7 +56,6 @@ class PreviewBottomSheet(
     private val bottomSheetPreviewCover: ImageView
     private val bottomSheetPreviewTitle: TextView
     private val bottomSheetPreviewSubtitle: TextView
-    private val bottomSheetPreviewFacts: TextView
     private val bottomSheetPreviewControllerButton: MaterialButton
     private val bottomSheetPreviewNextButton: MaterialButton
 
@@ -70,7 +68,6 @@ class PreviewBottomSheet(
         inflate(context, R.layout.preview_player, this)
         bottomSheetPreviewTitle = findViewById(R.id.preview_song_name)
         bottomSheetPreviewSubtitle = findViewById(R.id.preview_artist_name)
-        bottomSheetPreviewFacts = findViewById(R.id.preview_audio_facts)
         bottomSheetPreviewCover = findViewById(R.id.preview_album_cover)
         bottomSheetPreviewControllerButton = findViewById(R.id.preview_control)
         bottomSheetPreviewNextButton = findViewById(R.id.preview_next)
@@ -134,9 +131,6 @@ class PreviewBottomSheet(
             bottomSheetPreviewTitle.text = mediaItem?.mediaMetadata?.title
             bottomSheetPreviewSubtitle.text =
                 mediaItem?.mediaMetadata?.artist ?: context.getString(R.string.unknown_artist)
-            val facts = mediaItem?.mediaMetadata?.audioLine
-            bottomSheetPreviewFacts.text = facts
-            bottomSheetPreviewFacts.visibility = if (facts.isNullOrBlank()) GONE else VISIBLE
         } else {
             bottomSheetPreviewCover.dispose()
         }

@@ -54,7 +54,6 @@ import org.akanework.gramophone.ui.fragments.SearchFragment
 import uk.akane.libphonograph.items.addDate
 import uk.akane.libphonograph.items.albumId
 import uk.akane.libphonograph.items.artistId
-import uk.akane.libphonograph.items.audioLine
 import uk.akane.libphonograph.items.modifiedDate
 import uk.akane.libphonograph.manipulator.ItemManipulator
 import java.io.File
@@ -217,11 +216,12 @@ class SongAdapter(
         return super.titleOf(item)
     }
 
-    override fun technicalOf(item: MediaItem): String? = item.mediaMetadata.audioLine
-
     override fun onClick(item: MediaItem, position: Int) {
         if (isSubFragment == R.id.songs) {
             (context as SongPickerActivity).onSelected(item)
+            return
+        }
+        if (org.akanework.gramophone.logic.GramophonePlaybackService.launchGuardActive()) {
             return
         }
         val mediaController = mainActivity.getPlayer()

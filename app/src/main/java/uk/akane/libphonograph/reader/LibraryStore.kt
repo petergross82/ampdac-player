@@ -70,6 +70,7 @@ internal object LibraryStore {
         blackList: Set<String>,
         whiteList: Set<String>,
         enhancedCovers: Boolean?,
+        cueAccess: String,
     ): String {
         return buildString {
             append(minSongLengthSeconds)
@@ -85,6 +86,8 @@ internal object LibraryStore {
                 append(it)
                 append('\u0001')
             }
+            append("|cue=")
+            append(cueAccess)
         }
     }
 

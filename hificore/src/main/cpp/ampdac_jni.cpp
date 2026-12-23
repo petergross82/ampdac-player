@@ -11,9 +11,32 @@
 namespace {
 
 std::once_flag g_log_once;
+JavaVM *g_vm = nullptr;
+jobject g_sink = nullptr;
+jmethodID g_line = nullptr;
+std::mutex g_sink_mu;
 
 void ampdac_log_line(const char *line) {
-    __android_log_write(ANDROID_LOG_INFO, "ampdac", line != nullptr ? line : "");
+    const char *text = line != nullptr ? line : "";
+    __android_log_write(ANDROID_LOG_INFO, "ampdac", text);
+    JavaVM *vm = g_vm;
+    if (vm == nullptr) return;
+    JNIEnv *env = nullptr;
+    bool attached = false;
+    if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+        if (vm->AttachCurrentThread(&env, nullptr) != 0) return;
+        attached = true;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_sink_mu);
+        if (g_sink != nullptr && g_line != nullptr && env != nullptr) {
+            jstring message = env->NewStringUTF(text);
+            env->CallVoidMethod(g_sink, g_line, message);
+            env->DeleteLocalRef(message);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        }
+    }
+    if (attached) vm->DetachCurrentThread();
 }
 
 void ensure_log() {
@@ -24,7 +47,36 @@ ampdac_session *session_of(jlong handle) {
     return reinterpret_cast<ampdac_session *>(static_cast<uintptr_t>(handle));
 }
 
+void set_java_vm(JavaVM *vm) {
+    g_vm = vm;
+}
+
+void set_log_sink(JNIEnv *env, jobject sink) {
+    ensure_log();
+    std::lock_guard<std::mutex> lock(g_sink_mu);
+    if (g_sink != nullptr) {
+        env->DeleteGlobalRef(g_sink);
+        g_sink = nullptr;
+        g_line = nullptr;
+    }
+    if (sink == nullptr) return;
+    g_sink = env->NewGlobalRef(sink);
+    jclass cls = env->GetObjectClass(sink);
+    g_line = env->GetMethodID(cls, "line", "(Ljava/lang/String;)V");
+}
+
 }  // namespace
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
+    set_java_vm(vm);
+    return JNI_VERSION_1_6;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_setLogSink(
+        JNIEnv *env, jobject, jobject sink) {
+    set_log_sink(env, sink);
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_nift4_gramophone_hificore_AmpdacNative_open(JNIEnv *, jobject, jint fd) {

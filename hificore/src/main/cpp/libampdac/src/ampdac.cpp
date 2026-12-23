@@ -498,6 +498,10 @@ struct VolumeAcLease {
 /* Survives close. The next open uses it to tell a PCM↔DSD alt change
  * from a reopen in the same mode. */
 bool g_last_stream_was_dsd = false;
+/* First KA17 claim can report 0 dB before the knob is published. After
+ * that publish, 0 dB is a real level and the two-second park must not
+ * run on every later open. */
+bool g_ka17_knob_published = false;
 
 ampdac_status program_usb_stream(
         ampdac_session *session,
@@ -558,7 +562,8 @@ ampdac_status program_usb_stream(
         std::snprintf(line, sizeof line, "volume: KA17 read %+.2f dB",
                       static_cast<double>(first) / 256.0);
         trace_line(line);
-        if (first >= 0 && ctx->claimed_interface_number >= 0) {
+        if (!g_ka17_knob_published && first >= 0 &&
+            ctx->claimed_interface_number >= 0) {
             trace_line("volume: KA17 full scale, publishing the knob before audio");
             (void)uac2_apply_alt_setting(
                     ctx->device_handle,
@@ -606,6 +611,9 @@ ampdac_status program_usb_stream(
             std::snprintf(line, sizeof line, "volume: KA17 knob %+.2f dB",
                           static_cast<double>(knob) / 256.0);
             trace_line(line);
+            g_ka17_knob_published = true;
+        } else if (first < 0) {
+            g_ka17_knob_published = true;
         }
     }
     /* KA13 volume is a host feature-unit write. It is applied once the

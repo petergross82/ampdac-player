@@ -25,4 +25,9 @@ object AmpdacNative {
     external fun close(session: Long)
     external fun resetFd(fd: Int): Int
     external fun lastError(): String
+    external fun setLogSink(sink: LogSink?)
+
+    fun interface LogSink {
+        fun line(text: String)
+    }
 }

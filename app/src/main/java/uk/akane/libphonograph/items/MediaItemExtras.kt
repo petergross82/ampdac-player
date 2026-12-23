@@ -20,7 +20,6 @@ package uk.akane.libphonograph.items
 import android.net.Uri
 import androidx.core.os.BundleCompat
 import androidx.media3.common.MediaMetadata
-import uk.akane.libphonograph.reader.AudioFacts
 
 const val EXTRA_AUTHOR = "Author"
 const val EXTRA_ARTIST_ID = "ArtistId"
@@ -31,10 +30,6 @@ const val EXTRA_MODIFIED_DATE = "ModifiedDate"
 const val EXTRA_CD_TRACK_NUMBER = "CdTrackNumber"
 const val EXTRA_HD_ARTWORK_URI = "HdArtworkUri"
 const val EXTRA_FILE = "File"
-const val EXTRA_AUDIO_LABEL = "AudioLabel"
-const val EXTRA_SAMPLE_RATE = "SampleRate"
-const val EXTRA_BIT_DEPTH = "BitDepth"
-const val EXTRA_BITRATE = "Bitrate"
 
 val MediaMetadata.author: String?
     get() = extras?.getString(EXTRA_AUTHOR)
@@ -60,19 +55,3 @@ val MediaMetadata.cdTrackNumber: String?
 val MediaMetadata.hdArtworkUri: Uri?
     get() = extras?.let { extras -> BundleCompat.getParcelable(extras,
         EXTRA_HD_ARTWORK_URI, Uri::class.java) }
-
-/** File type, bit depth, sample rate. Empty until the library has been read again. */
-val MediaMetadata.audioLine: String?
-    get() {
-        val label = extras?.getString(EXTRA_AUDIO_LABEL) ?: return null
-        val rate = extras?.getInt(EXTRA_SAMPLE_RATE, 0) ?: 0
-        val depth = extras?.getInt(EXTRA_BIT_DEPTH, 0) ?: 0
-        val bitrate = extras?.getInt(EXTRA_BITRATE, 0) ?: 0
-        val line = AudioFacts(
-            label,
-            rate.takeIf { it > 0 },
-            depth.takeIf { it > 0 },
-            bitrate.takeIf { it > 0 },
-        ).line()
-        return line.ifBlank { null }
-    }

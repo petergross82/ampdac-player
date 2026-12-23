@@ -197,18 +197,20 @@ class ViewPagerFragment : BaseFragment(true) {
                 }
 
                 R.id.shuffle -> {
-                    ShortcutManagerCompat.reportShortcutUsed(requireContext(), "shuffle_all")
-                    val controller = activity.getPlayer()
-                    runBlocking { activity.reader.songListFlow.first() }.takeIf { it.isNotEmpty() }
-                        ?.also {
-                            controller?.setMediaItemsWithTitle(
-                                it,
-                                title = requireContext().getString(R.string.category_songs),
-                                shuffleEnabled = true,
-                            )
-                            controller?.prepare()
-                            controller?.play()
-                        } ?: controller?.setMediaItems(listOf())
+                    if (!org.akanework.gramophone.logic.GramophonePlaybackService.launchGuardActive()) {
+                        ShortcutManagerCompat.reportShortcutUsed(requireContext(), "shuffle_all")
+                        val controller = activity.getPlayer()
+                        runBlocking { activity.reader.songListFlow.first() }.takeIf { it.isNotEmpty() }
+                            ?.also {
+                                controller?.setMediaItemsWithTitle(
+                                    it,
+                                    title = requireContext().getString(R.string.category_songs),
+                                    shuffleEnabled = true,
+                                )
+                                controller?.prepare()
+                                controller?.play()
+                            } ?: controller?.setMediaItems(listOf())
+                    }
                 }
 
                 else -> throw IllegalStateException()

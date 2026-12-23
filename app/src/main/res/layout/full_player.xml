@@ -149,21 +149,6 @@
                 app:textFontWeight="500"
                 tools:text="Artifiction" />
 
-            <TextView
-                android:id="@+id/full_audio_facts"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif"
-                android:gravity="center"
-                android:singleLine="true"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:textSize="14sp"
-                android:visibility="gone"
-                tools:text="FLAC · 24 bit · 96 kHz"
-                tools:visibility="visible" />
-
         </LinearLayout>
 
         <!-- TODO remove FrameLayout, don't inflate both sliders, instead make wrapper to swap -->

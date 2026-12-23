@@ -56,6 +56,8 @@ import kotlinx.coroutines.withContext
 import org.akanework.gramophone.BuildConfig
 import org.akanework.gramophone.R
 import org.akanework.gramophone.logic.ui.BugHandlerActivity
+import org.akanework.gramophone.logic.utils.AmpdacLog
+import org.akanework.gramophone.logic.utils.AmpdacRecover
 import org.akanework.gramophone.logic.utils.CoilArtPipeline
 import org.akanework.gramophone.ui.LyricWidgetProvider
 import org.lsposed.hiddenapibypass.HiddenApiBypass
@@ -271,7 +273,9 @@ class GramophoneApplication : Application(), SingletonImageLoader.Factory,
                 }
             })
         }
+        AmpdacLog.init(this)
         uacManager = UacManager(this)
+        AmpdacRecover.schedule(this)
         reader = FlowReader(
             this,
             if (BuildConfig.DISABLE_MEDIA_STORE_FILTER) MutableStateFlow(0) else

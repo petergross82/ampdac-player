@@ -17,6 +17,7 @@
 
 package uk.akane.libphonograph.items
 
+import android.net.Uri
 import androidx.media3.common.MediaItem
 import kotlin.math.min
 
@@ -25,6 +26,30 @@ interface FileNode {
     val folderList: Map<String, FileNode>
     val songList: List<MediaItem>
     val albumId: Long?
+
+    /**
+     * Cover URIs to try for this folder: one song per album, then nested folders.
+     * A URI is present even when the song has no artwork; the loader falls back
+     * to the next candidate if decoding fails.
+     */
+    fun albumCoverCandidates(): List<Uri> {
+        val covers = ArrayList<Uri>()
+        val seenAlbums = HashSet<Long>()
+        fun collect(node: FileNode) {
+            for (song in node.songList) {
+                val albumId = song.mediaMetadata.albumId
+                if (albumId != null && !seenAlbums.add(albumId)) continue
+                song.mediaMetadata.artworkUri?.let { covers.add(it) }
+            }
+            for (name in node.folderList.keys.sorted()) {
+                collect(node.folderList.getValue(name))
+            }
+        }
+        collect(this)
+        return covers
+    }
+
+    fun albumCover(): Uri? = albumCoverCandidates().firstOrNull()
     val addDate: Long?
         get() = min(songList.minOfOrNull { it.mediaMetadata.addDate ?: Long.MAX_VALUE }
             ?: Long.MAX_VALUE,

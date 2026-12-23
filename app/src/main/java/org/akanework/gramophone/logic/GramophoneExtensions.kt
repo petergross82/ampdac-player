@@ -115,6 +115,7 @@ fun Player.playOrPause() {
         else
             pause()
     } else {
+        if (GramophonePlaybackService.launchGuardActive()) return
         if (playbackState == Player.STATE_IDLE || playerError != null) prepare()
         play()
     }

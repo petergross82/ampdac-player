@@ -58,17 +58,6 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             tools:text="Example Artist" />
 
-        <TextView
-            android:id="@+id/preview_audio_facts"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:singleLine="true"
-            android:textColor="?attr/colorOnSurfaceVariant"
-            android:textSize="12sp"
-            android:visibility="gone"
-            tools:text="FLAC · 24 bit · 96 kHz"
-            tools:visibility="visible" />
     </LinearLayout>
 
     <com.google.android.material.button.MaterialButton
