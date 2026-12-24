@@ -66,6 +66,7 @@ import org.akanework.gramophone.logic.ui.DefaultItemHeightHelper
 import org.akanework.gramophone.logic.ui.ItemHeightHelper
 import org.akanework.gramophone.logic.ui.MyRecyclerView
 import org.akanework.gramophone.logic.ui.placeholderScaleToFit
+import org.akanework.gramophone.logic.utils.CalculationUtils
 import org.akanework.gramophone.logic.utils.flows.PauseManagingSharedFlow.Companion.sharePauseableIn
 import org.akanework.gramophone.logic.utils.flows.repeatPausingWithLifecycle
 import org.akanework.gramophone.ui.MainActivity
@@ -289,6 +290,7 @@ abstract class BaseAdapter<T : Any>(
         val subTitle: TextView = view.findViewById(R.id.artist)
         val trackCount: TextView? = view.findViewById(R.id.track_count)
         val moreButton: MaterialButton? = view.findViewById(R.id.more)
+        val duration: TextView? = view.findViewById(R.id.duration)
     }
 
     override fun onAttachedToRecyclerView(recyclerView: MyRecyclerView) {
@@ -348,7 +350,7 @@ abstract class BaseAdapter<T : Any>(
                     height = newHeight
                 }
             }
-            holder.trackCount!!.text = trackCountOf(item)
+            holder.trackCount!!.text = durationOf(item) ?: trackCountOf(item)
             if (hasMenu) {
                 holder.itemView.setOnLongClickListener {
                     val popupMenu = PopupMenu(it.context, it)
@@ -360,6 +362,15 @@ abstract class BaseAdapter<T : Any>(
         }
         holder.title.text = titleOf(item) ?: virtualTitleOf(item)
         holder.subTitle.text = subTitleOf(item)
+        val durationText = durationOf(item)
+        holder.duration?.let { view ->
+            if (durationText == null) {
+                view.visibility = View.GONE
+            } else {
+                view.visibility = View.VISIBLE
+                view.text = durationText
+            }
+        }
         holder.songCover.load(coverOf(item)) {
             placeholderScaleToFit(defaultCover)
             crossfade(true)
@@ -470,6 +481,7 @@ abstract class BaseAdapter<T : Any>(
         return "null"
     }
 
+    protected open fun durationOf(item: T): String? = null
     protected abstract fun virtualTitleOf(item: T): String
     protected open fun getPinnedOrder(item: T): Int {
         return 0

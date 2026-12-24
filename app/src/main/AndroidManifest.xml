@@ -12,7 +12,7 @@
     <uses-feature android:name="android.hardware.type.pc" android:required="false"/>
     <uses-feature android:name="android.software.app_widgets" android:required="false"/>
 
-    <!-- Notifications (for error handling on MIUI) -->
+    <!-- Playback notification and error notices on Android 13 and later -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"
         android:minSdkVersion="33" />
     <!-- Read music files (Android 13 and later) (includes .lrc and thumbnails) -->

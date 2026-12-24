@@ -129,6 +129,7 @@ class ViewPagerFragment : BaseFragment(true) {
                     val imageLoader = SingletonImageLoader.get(requireContext())
                     imageLoader.memoryCache?.clear()
                     val playerLayout = activity.playerBottomSheet
+                    Toast.makeText(requireContext(), R.string.refreshing_wait, Toast.LENGTH_LONG).show()
                     activity.updateLibrary(smartScanFirst = false) {
                         showRefreshDoneSnackBar(
                             playerLayout,

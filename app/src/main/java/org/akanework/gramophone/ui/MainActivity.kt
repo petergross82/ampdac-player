@@ -92,8 +92,10 @@ import org.akanework.gramophone.logic.utils.AmpdacLog
 import org.akanework.gramophone.logic.utils.AmpdacRecover
 import org.akanework.gramophone.logic.gramophoneApplication
 import org.akanework.gramophone.logic.hasAudioPermission
+import org.akanework.gramophone.logic.hasNotificationPermission
 import org.akanework.gramophone.logic.hasScopedStorageV2
 import org.akanework.gramophone.logic.hasScopedStorageWithMediaTypes
+import org.akanework.gramophone.logic.supportsNotificationPermission
 import org.akanework.gramophone.logic.needsMissingOnDestroyCallWorkarounds
 import org.akanework.gramophone.logic.postAtFrontOfQueueAsync
 import org.akanework.gramophone.logic.ui.BaseActivity
@@ -245,28 +247,18 @@ class MainActivity : BaseActivity() {
         }
         playerBottomSheet = findViewById(R.id.player_layout)
 
-        // Check all permissions.
-        if (!hasAudioPermission()) {
-            // Ask if was denied.
-            ActivityCompat.requestPermissions(
-                this,
-                if (hasScopedStorageWithMediaTypes())
-                    arrayOf(android.Manifest.permission.READ_MEDIA_AUDIO)
-                else if (hasScopedStorageV2())
-                    arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
-                else
-                    arrayOf(
-                        android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    ),
-                PERMISSION_READ_MEDIA_AUDIO,
-            )
-        } else {
+        // First launch after install asks for the permissions the library and
+        // the playback notification need. USB access stays on Play.
+        val missing = missingStartupPermissions()
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing, PERMISSION_READ_MEDIA_AUDIO)
+        }
+        if (hasAudioPermission()) {
             // If all permissions are granted, we can update library now.
             if (!this@MainActivity.reader.hadFirstRefresh) {
                 updateLibrary()
             } else onLibraryLoaded() // <-- when recreating activity due to rotation
-            requestCueFileAccess()
+            if (missing.isEmpty()) requestCueFileAccess()
         }
         // ViewPagerFragment will call reportFullyDrawn itself, for every other fragment we'll handle it
         // (this will happen on activity recreation with non-empty fragment backstack)
@@ -818,6 +810,24 @@ class MainActivity : BaseActivity() {
             .show()
     }
 
+    private fun missingStartupPermissions(): Array<String> {
+        val missing = ArrayList<String>(3)
+        if (!hasAudioPermission()) {
+            if (hasScopedStorageWithMediaTypes()) {
+                missing.add(android.Manifest.permission.READ_MEDIA_AUDIO)
+            } else if (hasScopedStorageV2()) {
+                missing.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            } else {
+                missing.add(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+                missing.add(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        if (supportsNotificationPermission() && !hasNotificationPermission()) {
+            missing.add(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return missing.toTypedArray()
+    }
+
     private fun requestCueFileAccess() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (Environment.isExternalStorageManager()) return
@@ -855,10 +865,11 @@ class MainActivity : BaseActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
 
         if (requestCode == PERMISSION_READ_MEDIA_AUDIO) {
-            if (grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            ) {
-                updateLibrary()
+            if (hasAudioPermission()) {
+                if (!reader.hadFirstRefresh) updateLibrary()
+                // CUE files are not audio, so they stay hidden until all-files
+                // access is granted. Ask after the runtime dialogs close.
+                requestCueFileAccess()
             } else {
                 maybeReportFullyDrawn() // TODO: is this still needed?
                 Toast.makeText(this, getString(R.string.grant_audio), Toast.LENGTH_LONG).show()

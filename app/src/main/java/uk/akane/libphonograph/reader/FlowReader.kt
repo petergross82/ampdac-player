@@ -34,9 +34,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted.Companion.Eagerly
 import kotlinx.coroutines.flow.SharingStarted.Companion.WhileSubscribed
@@ -106,7 +106,8 @@ class FlowReader(
     var hadFirstRefresh = false
         private set
     private val scope = CoroutineScope(Dispatchers.IO + CoroutineName("FlowReader"))
-    private val finishRefreshTrigger = MutableSharedFlow<Unit>(replay = 0)
+    private val refreshRequest = AtomicInteger(0)
+    private val refreshCompleted = MutableStateFlow(0)
     private val fullRebuild = AtomicBoolean(false)
     private val manualRefreshTrigger = MutableSharedFlow<Unit>(replay = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -538,63 +539,75 @@ class FlowReader(
                             .flatMapLatest { blackListSet ->
                                 whiteListSetFlow.distinctUntilChanged()
                                     .flatMapLatest { whiteListSet ->
-                                        mediaVersionFlow
-                                            .onEach { requireReplayCacheInvalidationManager().invalidate() }
-                                            .conflateAndBlockWhenPaused()
-                                            .flatMapLatest {
-                                                // manual refresh may for whatever reason
-                                                // run in background, but all others
-                                                // shouldn't trigger background runs
-                                                manualRefreshTrigger.flatMapLatest { _ ->
-                                                    flow {
-                                                        val full = fullRebuild.get()
-                                                        LibraryStore.attach(context)
-                                                        val fingerprint = LibraryStore.fingerprint(
-                                                            minSongLengthSeconds,
-                                                            blackListSet,
-                                                            whiteListSet,
-                                                            shouldUseEnhancedCoverReading,
-                                                            cueAccess(),
-                                                        )
-                                                        if (!full) {
-                                                            val started = System.currentTimeMillis()
-                                                            val snapshot = LibraryStore.load(fingerprint)
-                                                            if (snapshot != null) {
-                                                                val cached = assembleSnapshot(
-                                                                    snapshot,
-                                                                    blackListSet,
-                                                                    whiteListSet,
-                                                                    shouldUseEnhancedCoverReading,
-                                                                )
-                                                                Log.i(
-                                                                    TAG,
-                                                                    "library cache: ${cached.songList.size} tracks in ${System.currentTimeMillis() - started} ms"
-                                                                )
-                                                                emit(cached.copy(fromCache = true))
+                                        // A scan indexes files and MediaStore then reports those
+                                        // writes. Restarting the scan on that report cancels it
+                                        // before the new tracks are saved, so the next pass finds
+                                        // the same files and the refresh never finishes.
+                                        manualRefreshTrigger.flatMapLatest { _ ->
+                                            flow {
+                                                var seenVersion = mediaVersionFlow.replayCache.lastOrNull()
+                                                while (true) {
+                                                    val startedFor = refreshRequest.get()
+                                                    val full = fullRebuild.get()
+                                                    LibraryStore.attach(context)
+                                                    val fingerprint = LibraryStore.fingerprint(
+                                                        minSongLengthSeconds,
+                                                        blackListSet,
+                                                        whiteListSet,
+                                                        shouldUseEnhancedCoverReading,
+                                                        cueAccess(),
+                                                    )
+                                                    if (!full) {
+                                                        val started = System.currentTimeMillis()
+                                                        val snapshot = LibraryStore.load(fingerprint)
+                                                        if (snapshot != null) {
+                                                            val cached = assembleSnapshot(
+                                                                snapshot,
+                                                                blackListSet,
+                                                                whiteListSet,
+                                                                shouldUseEnhancedCoverReading,
+                                                            )
+                                                            Log.i(
+                                                                TAG,
+                                                                "library cache: ${cached.songList.size} tracks in ${System.currentTimeMillis() - started} ms"
+                                                            )
+                                                            emit(cached.copy(fromCache = true))
+                                                        }
+                                                    }
+                                                    emit(
+                                                        repeatUntilDoneWhenUnpaused {
+                                                            scanLibrary(
+                                                                minSongLengthSeconds,
+                                                                blackListSet,
+                                                                whiteListSet,
+                                                                shouldUseEnhancedCoverReading,
+                                                                full,
+                                                            )
+                                                        }
+                                                    )
+                                                    if (full) fullRebuild.compareAndSet(true, false)
+                                                    refreshCompleted.value =
+                                                        maxOf(refreshCompleted.value, startedFor)
+                                                    requireReplayCacheInvalidationManager().invalidate()
+                                                    val previous = seenVersion
+                                                    seenVersion = if (previous == null) {
+                                                        mediaVersionFlow.replayCache.lastOrNull()
+                                                    } else {
+                                                        repeatUntilDoneWhenUnpaused {
+                                                            mediaVersionFlow.first { version ->
+                                                                version != previous
                                                             }
                                                         }
-                                                        emit(
-                                                            repeatUntilDoneWhenUnpaused {
-                                                                scanLibrary(
-                                                                    minSongLengthSeconds,
-                                                                    blackListSet,
-                                                                    whiteListSet,
-                                                                    shouldUseEnhancedCoverReading,
-                                                                    full,
-                                                                )
-                                                            }
-                                                        )
-                                                        if (full) fullRebuild.compareAndSet(true, false)
                                                     }
                                                 }
                                             }
+                                        }
                                     }
                             }
                     }
             }
             .onEach { result ->
                 if (!result.fromCache) {
-                    finishRefreshTrigger.emit(Unit)
                     awaitingRefresh = true
                 }
             }
@@ -641,19 +654,10 @@ class FlowReader(
     suspend fun refresh(full: Boolean = false) {
         hadFirstRefresh = true
         if (full) fullRebuild.set(true)
-        coroutineScope {
-            if (!awaitingRefresh) {
-                // The playlist flow uses pull principle, and causes readerFlow to refresh, so
-                // getting a value here means all data is up to date.
-                // A cached snapshot counts: the background scan keeps running after this returns.
-                playlistListFlow.first()
-                return@coroutineScope
-            }
-            val waiter = launch {
-                finishRefreshTrigger.first()
-            }
-            manualRefreshTrigger.emit(Unit)
-            waiter.join()
-        }
+        // The first scan may still be running, and a cached snapshot is not
+        // that scan. Wait until the scan started by this request finishes.
+        val id = refreshRequest.incrementAndGet()
+        manualRefreshTrigger.emit(Unit)
+        refreshCompleted.first { it >= id }
     }
 }

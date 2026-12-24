@@ -28,6 +28,12 @@ object AmpdacUsb {
             .getBoolean(PREF_KEY, false)
     }
 
+    fun hasPermission(context: Context): Boolean {
+        val usb = context.applicationContext.getSystemService<UsbManager>() ?: return false
+        val device = find(usb) ?: return false
+        return usb.hasPermission(device)
+    }
+
     /** Called on the main thread after the user allows access. */
     var onPermissionGranted: (() -> Unit)? = null
 

@@ -44,6 +44,7 @@ import org.akanework.gramophone.logic.gramophoneApplication
 import org.akanework.gramophone.logic.requireMediaStoreId
 import org.akanework.gramophone.logic.setMediaItemsSeamlessly
 import org.akanework.gramophone.logic.ui.MyRecyclerView
+import org.akanework.gramophone.logic.utils.CalculationUtils
 import org.akanework.gramophone.ui.MediaControllerViewModel
 import org.akanework.gramophone.ui.SongPickerActivity
 import org.akanework.gramophone.ui.components.NowPlayingDrawable
@@ -207,6 +208,13 @@ class SongAdapter(
 
     override fun virtualTitleOf(item: MediaItem): String {
         return "null"
+    }
+
+    override fun durationOf(item: MediaItem): String? {
+        if (!folder) return null
+        val duration = item.mediaMetadata.durationMs ?: return null
+        if (duration <= 0L) return null
+        return CalculationUtils.convertDurationToTimeStamp(duration)
     }
 
     override fun titleOf(item: MediaItem): String? {

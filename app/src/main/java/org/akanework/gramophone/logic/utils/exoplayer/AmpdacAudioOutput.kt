@@ -146,7 +146,9 @@ class AmpdacAudioOutput private constructor(
         }
         // The exclusive-access dialog can make the first claim fail. Keep
         // trying from the playback thread once the user has allowed it.
-        if (session == 0L && wantsPlay() && !suppressReopen && ensureOpen()) {
+        // play() itself runs only after the renderer is ready, and the
+        // renderer is not ready while this closed sink rejects writes.
+        if (session == 0L && shouldClaim() && ensureOpen()) {
             applyPlayState()
         }
         val written = synchronized(gate) {
@@ -254,6 +256,14 @@ class AmpdacAudioOutput private constructor(
 
     private fun wantsPlay(): Boolean {
         return startRequested && !holding && !GramophonePlaybackService.userPaused
+    }
+
+    /** Play was accepted. The DAC may be claimed even before the sink is started. */
+    private fun shouldClaim(): Boolean {
+        return !suppressReopen &&
+            !GramophonePlaybackService.userPaused &&
+            AmpdacUsb.playAsked &&
+            AmpdacUsb.enabled(appContext)
     }
 
     private fun applyPlayState() {

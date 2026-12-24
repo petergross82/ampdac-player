@@ -1653,6 +1653,18 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
             userPaused = false
             if (playbackStartedByUser && AmpdacUsb.playAsked && AmpdacUsb.enabled(this)) {
                 AmpdacUsb.requestPermission(this)
+                // The first Play opens the DAC from the permission result.
+                // A later Play already has permission, and the sink stays
+                // unopened until play() — which ExoPlayer calls only after
+                // the renderer is ready. The renderer never becomes ready
+                // while the closed sink rejects writes, so playback sits in
+                // buffering with no sound. Open the DAC as soon as Play is
+                // accepted and access is already granted.
+                if (!AmpdacUsb.awaitingPermission && AmpdacUsb.hasPermission(this)) {
+                    playbackHandler.post {
+                        if (!userPaused) AmpdacAudioOutput.retryOpen()
+                    }
+                }
             }
         }
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
