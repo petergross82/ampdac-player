@@ -137,6 +137,36 @@ Java_org_nift4_gramophone_hificore_AmpdacNative_setVolume(
     ampdac_set_volume(session_of(handle), volume);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_setFeatureVolume(
+        JNIEnv *, jobject, jlong handle, jfloat position) {
+    ampdac_set_feature_volume(session_of(handle), position);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_hostOwnsVolume(
+        JNIEnv *, jobject, jlong handle) {
+    return ampdac_host_owns_volume(session_of(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_featureSafePosition(
+        JNIEnv *, jobject, jlong handle) {
+    return ampdac_feature_safe_position(session_of(handle));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_featureNeedsAlign(
+        JNIEnv *, jobject, jlong handle) {
+    return ampdac_feature_needs_align(session_of(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_featurePosition(
+        JNIEnv *, jobject, jlong handle) {
+    return ampdac_feature_position(session_of(handle));
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_org_nift4_gramophone_hificore_AmpdacNative_resetFd(JNIEnv *, jobject, jint fd) {
     // USBDEVFS_RESET is _IO('U', 20). Re-enumerates the device the fd owns.

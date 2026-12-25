@@ -22,6 +22,11 @@ object AmpdacNative {
     external fun write(session: Long, buffer: ByteBuffer, position: Int, length: Int): Int
     external fun drop(session: Long): Int
     external fun setVolume(session: Long, volume: Float)
+    external fun setFeatureVolume(session: Long, position: Float)
+    external fun hostOwnsVolume(session: Long): Boolean
+    external fun featureSafePosition(session: Long): Float
+    external fun featureNeedsAlign(session: Long): Boolean
+    external fun featurePosition(session: Long): Float
     external fun close(session: Long)
     external fun resetFd(fd: Int): Int
     external fun lastError(): String

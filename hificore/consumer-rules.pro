@@ -11,6 +11,11 @@
 -dontwarn android.media.INativeAudioVolumeGroupCallback$Stub
 -dontwarn android.media.audio.common.AudioVolumeGroupChangeEvent
 
+# JNI looks up AmpdacNative methods by name. R8 cannot see those calls.
+-keep class org.nift4.gramophone.hificore.AmpdacNative {
+    native <methods>;
+}
+
 # JNI looks up LogSink.line by name. R8 cannot see that call and otherwise
 # removes the method, so release builds crash in Application.onCreate.
 -keep interface org.nift4.gramophone.hificore.AmpdacNative$LogSink {

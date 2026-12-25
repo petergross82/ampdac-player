@@ -3,6 +3,7 @@ package org.akanework.gramophone.logic.utils.exoplayer
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.C
@@ -104,6 +105,16 @@ class AmpdacAudioOutput private constructor(
     private var nextOpenAttemptNs = 0L
     /** USB open can take seconds on KA17. Pause must not wait for that. */
     private val openLock = Any()
+    private val volumeHandler = Handler(Looper.getMainLooper())
+    private var lastStreamVolume = -1
+    private val watchStreamVolume = object : Runnable {
+        override fun run() {
+            applyHostVolume()
+            if (!released && session != 0L) {
+                volumeHandler.postDelayed(this, 400L)
+            }
+        }
+    }
 
     override fun play() {
         if (suppressReopen) return
@@ -220,8 +231,36 @@ class AmpdacAudioOutput private constructor(
         }
     }
 
+    private fun applyHostVolume() {
+        val current = synchronized(gate) { session }
+        if (current == 0L || !AmpdacNative.hostOwnsVolume(current)) return
+        val audio = appContext.getSystemService(AudioManager::class.java) ?: return
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (max <= 0) return
+        var level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (AmpdacNative.featureNeedsAlign(current)) {
+            val held = AmpdacNative.featurePosition(current)
+            if (held >= 0f && level.toFloat() / max > held) {
+                val lowered = (held * max).toInt().coerceIn(0, max)
+                if (lowered != level) {
+                    audio.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        lowered,
+                        AudioManager.FLAG_SHOW_UI
+                    )
+                    level = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                }
+            }
+        }
+        if (level == lastStreamVolume && !AmpdacNative.featureNeedsAlign(current)) return
+        lastStreamVolume = level
+        AmpdacNative.setFeatureVolume(current, level.toFloat() / max)
+    }
+
     private fun detachUsb() {
         playing = false
+        volumeHandler.removeCallbacks(watchStreamVolume)
+        lastStreamVolume = -1
         if (session != 0L) {
             AmpdacNative.close(session)
             session = 0L
@@ -336,6 +375,10 @@ class AmpdacAudioOutput private constructor(
             next = 0L
             nextOpenAttemptNs = 0L
             AmpdacNative.hold(!wantsPlay())
+            lastStreamVolume = -1
+            applyHostVolume()
+            volumeHandler.removeCallbacks(watchStreamVolume)
+            volumeHandler.post(watchStreamVolume)
             Log.i(TAG, "USB DAC reopened ${device.productName}")
             true
         } catch (error: Throwable) {
