@@ -6,9 +6,11 @@ import java.nio.ByteBuffer
 object AmpdacNative {
     const val PCM_S16LE = 0
     const val PCM_S32LE = 1
-    const val PCM_F32LE = 2
     const val PCM_S24_3LE = 3
 
+    const val ERR_BUSY = -4
+    const val ERR_UNSUPPORTED = -5
+    const val ERR_FORMAT = -6
     const val ERR_TIMEOUT = -9
 
     init {
@@ -21,6 +23,9 @@ object AmpdacNative {
     external fun hold(hold: Boolean)
     external fun write(session: Long, buffer: ByteBuffer, position: Int, length: Int): Int
     external fun drop(session: Long): Int
+    external fun pollDrain(session: Long): Int
+    external fun pendingFrames(session: Long): Long
+    external fun diagnostics(session: Long): String?
     external fun setVolume(session: Long, volume: Float)
     external fun setFeatureVolume(session: Long, position: Float)
     external fun hostOwnsVolume(session: Long): Boolean

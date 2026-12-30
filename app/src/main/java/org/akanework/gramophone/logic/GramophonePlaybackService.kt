@@ -456,10 +456,8 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
                 val player = endedWorkaroundPlayer ?: return@post
                 Log.i(TAG, "USB permission granted, playWhenReady=${player.playWhenReady}")
                 AmpdacLog.log("USB permission granted, playWhenReady=${player.playWhenReady}")
-                // The dialog is shown only after Play. Yes means that play
-                // request continues, even if the dialog briefly covered the
-                // player and the box treated that as leaving.
-                userPaused = false
+                // A delayed permission result must not undo an explicit pause.
+                if (userPaused || !AmpdacUsb.playAsked || !AmpdacUsb.enabled(this)) return@post
                 if (player.playerError != null ||
                     player.playbackState == Player.STATE_IDLE
                 ) {
@@ -1864,6 +1862,15 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
         }
     }
 
+    override fun onAudioDecoderInitialized(
+        eventTime: AnalyticsListener.EventTime,
+        decoderName: String,
+        initializedTimestampMs: Long,
+        initializationDurationMs: Long
+    ) {
+        if (AmpdacUsb.enabled(this)) AmpdacLog.log("audio decoder=$decoderName")
+    }
+
     override fun onAudioTrackInitialized(
         eventTime: AnalyticsListener.EventTime,
         audioTrackConfig: AudioSink.AudioTrackConfig
@@ -1925,6 +1932,9 @@ class GramophonePlaybackService : MediaLibraryService(), MediaSessionService.Lis
     }
 
     override fun onPlaybackStateChanged(state: Int) {
+        if (state == Player.STATE_ENDED && AmpdacAudioOutput.isHoldingUsb()) {
+            AmpdacAudioOutput.relinquishOpen()
+        }
         if (state == Player.STATE_IDLE) {
             var changed = false
             if (afTrackFormat != null) {

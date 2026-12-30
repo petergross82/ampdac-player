@@ -13,6 +13,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.util.Log
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import org.akanework.gramophone.logic.GramophonePlaybackService
 import org.akanework.gramophone.logic.utils.AmpdacLog
@@ -21,7 +22,6 @@ import org.akanework.gramophone.logic.utils.AmpdacUsb
 import org.nift4.gramophone.hificore.AmpdacNative
 import java.nio.ByteBuffer
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.math.min
 
 /**
  * PCM output through libampdac. One USB session at a time. Closing it releases
@@ -86,23 +86,23 @@ class AmpdacAudioOutput private constructor(
     private val config: AudioOutputProvider.OutputConfig,
     @Volatile private var session: Long,
     private var connection: android.hardware.usb.UsbDeviceConnection?,
-) : ExtendedAudioOutput {
+) : ExtendedAudioOutput, DefaultAudioSink.BitPerfectOutput {
     private val listeners = CopyOnWriteArrayList<AudioOutput.Listener>()
     private val routingListeners =
         CopyOnWriteArrayList<ExtendedAudioOutput.RoutingChangedListener>()
     private val bytesPerFrame = bytesPerFrame(config.encoding)
-    private var writtenBytes = 0L
-    private var anchorPositionUs = 0L
-    private var anchorElapsedNs = 0L
+    private val pcm = UsbPcmQueue(bytesPerFrame, config.sampleRate, config.bufferSize)
+    private var draining = false
+    private var drainFinished = false
+    private var nextReportNs = 0L
     private var playing = false
     private var advancingReported = false
     @Volatile private var released = false
     /** Silence until play(). Prefill during prepare() must not reach the DAC. */
     @Volatile private var holding = true
     @Volatile private var startRequested = false
-    /** After the first play(), a pause must not keep filling the ring. */
-    private var playedOnce = false
     private var nextOpenAttemptNs = 0L
+    @Volatile private var formatError = 0
     /** USB open can take seconds on KA17. Pause must not wait for that. */
     private val openLock = Any()
     private val volumeHandler = Handler(Looper.getMainLooper())
@@ -110,6 +110,14 @@ class AmpdacAudioOutput private constructor(
     private val watchStreamVolume = object : Runnable {
         override fun run() {
             applyHostVolume()
+            val report = synchronized(gate) {
+                val now = System.nanoTime()
+                if (session != 0L && playing && now >= nextReportNs) {
+                    nextReportNs = now + 15_000_000_000L
+                    diagnostics("running")
+                } else null
+            }
+            if (report != null) AmpdacLog.log(report)
             if (!released && session != 0L) {
                 volumeHandler.postDelayed(this, 400L)
             }
@@ -117,11 +125,9 @@ class AmpdacAudioOutput private constructor(
     }
 
     override fun play() {
-        if (suppressReopen) return
-        if (released) return
+        if (released || !shouldClaim()) return
         startRequested = true
         holding = false
-        playedOnce = true
         if (session == 0L && !ensureOpen()) return
         applyPlayState()
         if (!advancingReported && playing) {
@@ -140,7 +146,6 @@ class AmpdacAudioOutput private constructor(
         AmpdacNative.hold(true)
         synchronized(gate) {
             if (released) return
-            anchorPositionUs = positionUsLocked()
             playing = false
         }
     }
@@ -162,6 +167,8 @@ class AmpdacAudioOutput private constructor(
         if (session == 0L && shouldClaim() && ensureOpen()) {
             applyPlayState()
         }
+        // A rejected strict format cannot be fixed by repeatedly claiming USB.
+        if (formatError != 0) throw AudioOutput.WriteException(formatError, false)
         val written = synchronized(gate) {
             if (released) {
                 throw AudioOutput.WriteException(AmpdacNative.ERR_TIMEOUT, true)
@@ -170,9 +177,14 @@ class AmpdacAudioOutput private constructor(
             // audio: ExoPlayer pauses the sink while it rebuffers, and
             // rejecting those writes leaves the renderer not ready, so
             // play() is never called again and the track stops.
-            if (session == 0L) return@synchronized 0
-            val count = AmpdacNative.write(session, buffer, buffer.position(), remaining)
-            if (count > 0) writtenBytes += count
+            if (session == 0L || GramophonePlaybackService.userPaused) return@synchronized 0
+            val replay = replayLocked()
+            if (replay <= 0) return@synchronized replay
+            pcm.update(AmpdacNative.pendingFrames(session))
+            val bytes = minOf(remaining, pcm.writableBytes)
+            if (bytes == 0) return@synchronized 0
+            val count = AmpdacNative.write(session, buffer, buffer.position(), bytes)
+            if (count > 0) pcm.record(buffer, count)
             count
         }
         if (written == 0) return false
@@ -182,15 +194,15 @@ class AmpdacAudioOutput private constructor(
                 written == AmpdacNative.ERR_TIMEOUT
             )
         }
-        buffer.position(buffer.position() + written)
         return buffer.remaining() == 0
     }
 
     override fun flush() {
         synchronized(gate) {
             if (session != 0L) AmpdacNative.drop(session)
-            writtenBytes = 0L
-            anchorPositionUs = 0L
+            pcm.clear()
+            draining = false
+            drainFinished = false
             playing = false
             advancingReported = false
         }
@@ -198,8 +210,10 @@ class AmpdacAudioOutput private constructor(
 
     override fun stop() {
         synchronized(gate) {
-            anchorPositionUs = writtenDurationUs()
-            playing = false
+            // Media3 polls getPositionUs until the last OUT completes.
+            // A short track may never have reached the prefill threshold.
+            draining = true
+            positionUsLocked()
         }
     }
 
@@ -231,8 +245,8 @@ class AmpdacAudioOutput private constructor(
         }
     }
 
-    private fun applyHostVolume() {
-        val current = synchronized(gate) { session }
+    private fun applyHostVolume() = synchronized(gate) {
+        val current = session
         if (current == 0L || !AmpdacNative.hostOwnsVolume(current)) return
         val audio = appContext.getSystemService(AudioManager::class.java) ?: return
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -262,6 +276,9 @@ class AmpdacAudioOutput private constructor(
         volumeHandler.removeCallbacks(watchStreamVolume)
         lastStreamVolume = -1
         if (session != 0L) {
+            pcm.update(AmpdacNative.pendingFrames(session))
+            AmpdacLog.log(diagnostics("closing"))
+            pcm.disconnect()
             AmpdacNative.close(session)
             session = 0L
         }
@@ -284,10 +301,9 @@ class AmpdacAudioOutput private constructor(
         if (released || session != 0L) return
         // The dialog can pause the sink before the user answers. Yes is
         // still the play request, unless pause arrived after the grant.
-        if (GramophonePlaybackService.userPaused) return
+        if (!shouldClaim()) return
         startRequested = true
         holding = false
-        playedOnce = true
         nextOpenAttemptNs = 0L
         if (!ensureOpen()) return
         applyPlayState()
@@ -314,15 +330,14 @@ class AmpdacAudioOutput private constructor(
                 return
             }
             AmpdacNative.hold(false)
-            anchorPositionUs = positionUsLocked()
-            anchorElapsedNs = System.nanoTime()
             playing = true
+            positionUsLocked()
         }
     }
 
     private fun ensureOpen(): Boolean {
         synchronized(openLock) {
-            if (released) return false
+            if (released || formatError != 0 || !shouldClaim()) return false
             if (session != 0L) return true
             return reopenUsb()
         }
@@ -350,19 +365,22 @@ class AmpdacAudioOutput private constructor(
                 nextOpenAttemptNs = System.nanoTime() + 500_000_000L
                 return false
             }
-            if (AmpdacNative.configurePcm(next, config.sampleRate, channels, format, 1f) != 0 ||
-                AmpdacNative.start(next) != 0
-            ) {
+            val status = AmpdacNative.configurePcm(next, config.sampleRate, channels, format, 1f)
+            if (status != 0 || AmpdacNative.start(next) != 0) {
                 val error = AmpdacNative.lastError()
                 AmpdacNative.close(next)
                 reopened.close()
                 AmpdacRecover.markReleased(appContext)
+                if (status == AmpdacNative.ERR_FORMAT || status == AmpdacNative.ERR_UNSUPPORTED) {
+                    formatError = status
+                    AmpdacLog.log("Strict PCM rejected: $error")
+                }
                 Log.e(TAG, error)
                 nextOpenAttemptNs = System.nanoTime() + 500_000_000L
                 return false
             }
             synchronized(gate) {
-                if (released) {
+                if (released || !shouldClaim()) {
                     AmpdacNative.close(next)
                     reopened.close()
                     AmpdacRecover.markReleased(appContext)
@@ -370,6 +388,7 @@ class AmpdacAudioOutput private constructor(
                 }
                 session = next
                 connection = reopened
+                nextReportNs = System.nanoTime() + 1_000_000_000L
             }
             claimed = null
             next = 0L
@@ -396,11 +415,8 @@ class AmpdacAudioOutput private constructor(
         detachUsb()
     }
 
-    override fun setVolume(volume: Float) {
-        synchronized(gate) {
-            if (session != 0L) AmpdacNative.setVolume(session, volume.coerceIn(0f, 1f))
-        }
-    }
+    // Strict PCM keeps software gain at unity. Feature Unit volume is independent.
+    override fun setVolume(volume: Float) = Unit
 
     override fun isOffloadedPlayback(): Boolean = false
 
@@ -467,16 +483,36 @@ class AmpdacAudioOutput private constructor(
     override fun getHalChannelCount(): Int? = null
     override fun getPtr(): Long = 0L
 
-    private fun positionUsLocked(): Long {
-        val writtenUs = writtenDurationUs()
-        if (!playing) return min(anchorPositionUs, writtenUs)
-        val elapsedUs = (System.nanoTime() - anchorElapsedNs) / 1_000L
-        return min(anchorPositionUs + elapsedUs, writtenUs)
+    private fun diagnostics(state: String): String =
+        "USB $state ${pcm.diagnostics()} ${AmpdacNative.diagnostics(session)}"
+
+    private fun replayLocked(): Int {
+        if (!pcm.replayPending) return 1
+        return pcm.replay { buffer, offset, bytes ->
+            AmpdacNative.write(session, buffer, offset, bytes)
+        }
     }
 
-    private fun writtenDurationUs(): Long {
-        if (bytesPerFrame <= 0 || config.sampleRate <= 0) return 0L
-        return writtenBytes * 1_000_000L / bytesPerFrame / config.sampleRate
+    private fun positionUsLocked(): Long {
+        if (drainFinished) return pcm.endUs
+        if (session == 0L) return pcm.positionUs
+        if (playing && !holding) {
+            val replay = replayLocked()
+            if (draining && replay != 0) {
+                val status = if (replay < 0) replay else AmpdacNative.pollDrain(session)
+                if (status != AmpdacNative.ERR_BUSY) {
+                    drainFinished = true
+                    playing = false
+                    pcm.update(AmpdacNative.pendingFrames(session))
+                    AmpdacLog.log(diagnostics("drain status=$status"))
+                    // No further writes at EOF to propagate a terminal error.
+                    // End the sink instead of leaving Media3 waiting forever.
+                    if (status != 0) return pcm.endUs
+                }
+            }
+        }
+        pcm.update(AmpdacNative.pendingFrames(session))
+        return pcm.positionUs
     }
 
     companion object {
@@ -559,7 +595,6 @@ class AmpdacAudioOutput private constructor(
         private fun pcmFormat(encoding: Int): Int? = when (encoding) {
             C.ENCODING_PCM_16BIT -> AmpdacNative.PCM_S16LE
             C.ENCODING_PCM_32BIT -> AmpdacNative.PCM_S32LE
-            C.ENCODING_PCM_FLOAT -> AmpdacNative.PCM_F32LE
             C.ENCODING_PCM_24BIT -> AmpdacNative.PCM_S24_3LE
             else -> null
         }
@@ -567,7 +602,7 @@ class AmpdacAudioOutput private constructor(
         private fun bytesPerFrame(encoding: Int): Int = when (encoding) {
             C.ENCODING_PCM_16BIT -> 4
             C.ENCODING_PCM_24BIT -> 6
-            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 8
+            C.ENCODING_PCM_32BIT -> 8
             else -> 0
         }
     }
