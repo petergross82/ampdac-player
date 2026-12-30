@@ -38,6 +38,7 @@ import androidx.media3.common.audio.AudioManagerCompat
 import androidx.media3.common.util.Log
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioOutput
 import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import org.akanework.gramophone.logic.getSystemProperty
@@ -190,6 +191,13 @@ class PostAmpAudioOutputProvider(
         if (config.audioSessionId != C.AUDIO_SESSION_ID_UNSET)
             mySetAudioSessionId(config.audioSessionId)
         val ao = super.getAudioOutput(config) as ExtendedAudioOutput
+        // No AudioTrack, ReplayGain, volume effects or startup ramp on USB.
+        // Keep the marker visible to DefaultAudioSink instead of wrapping it.
+        if (ao is DefaultAudioSink.BitPerfectOutput) {
+            currentAudioOutput = null
+            pendingFormat = null
+            return ao
+        }
         ao.audioSessionId.let {
             if (it != C.AUDIO_SESSION_ID_UNSET)
                 mySetAudioSessionId(it)

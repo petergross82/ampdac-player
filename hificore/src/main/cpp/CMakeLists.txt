@@ -68,6 +68,13 @@ find_package(dlfunc)
 set(LIBUSB_INSTALL_TARGETS OFF)
 add_subdirectory(libusb-cmake)
 
+# Media3 ships the Java FLAC decoder and JNI bridge, but doesn't build the
+# latter without a separate checkout of libFLAC. Keep media3 unmodified and
+# build the bridge against a pinned Xiph release for each app ABI.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../media3/libraries/decoder_flac/src/main/jni/libflac")
+    add_subdirectory(flac)
+endif()
+
 # Specifies libraries CMake should link to your target library. You
 # can link libraries from various origins, such as libraries defined in this
 # build script, prebuilt third-party libraries, or Android system libraries.

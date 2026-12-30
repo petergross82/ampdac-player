@@ -32,6 +32,23 @@ if (mediaFocus.isFile) {
     mediaFocus.copyTo(mediaFocusDest, overwrite = true)
 }
 
+// DefaultAudioSink changes the first 20 ms of every PCM stream, upstream of
+// AudioOutput.write(). Opt out only for our direct USB output. Keep this
+// small overlay reproducible on a clean checkout of the pinned Media3 tree.
+val audioSink = file("media3/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/DefaultAudioSink.java")
+val originalRamp = """  private ByteBuffer maybeRampUpVolume(ByteBuffer buffer) {
+    if (!configuration.isPcm()) {"""
+val usbAwareRamp = """  /** A direct output that requires unmodified PCM from the first frame. */
+  public interface BitPerfectOutput {}
+
+  private ByteBuffer maybeRampUpVolume(ByteBuffer buffer) {
+    if (audioOutput instanceof BitPerfectOutput || !configuration.isPcm()) {"""
+val sinkSource = audioSink.readText()
+if (usbAwareRamp !in sinkSource) {
+    check(originalRamp in sinkSource) { "Review Media3's PCM startup ramp before building" }
+    audioSink.writeText(sinkSource.replace(originalRamp, usbAwareRamp))
+}
+
 includeBuild(file("media3").toPath().toRealPath().toAbsolutePath().toString()) {
     dependencySubstitution {
         substitute(module("androidx.media3:media3-common")).using(project(":lib-common"))

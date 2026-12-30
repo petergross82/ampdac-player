@@ -25,16 +25,6 @@ class GramophoneExtractorsFactory : ExtractorsFactory {
     companion object {
         private val DEFAULT_EXTRACTOR_ORDER =
             intArrayOf(5, 4, 12, 8, 3, 10, 9, 11, 6, 2, 0, 1, 7, 16, 15)
-        private val FLAC_EXTENSION_LOADER =
-            ExtensionLoader {
-                val isFlacNativeLibraryAvailable =
-                    java.lang.Boolean.TRUE == Class.forName("androidx.media3.decoder.flac.FlacLibrary")
-                        .getMethod("isAvailable").invoke(null as Any?)
-                if (isFlacNativeLibraryAvailable) Class.forName("androidx.media3.decoder.flac.FlacExtractor")
-                    .asSubclass(
-                        Extractor::class.java
-                    ).getConstructor(Integer.TYPE) else null
-            }
         private val MIDI_EXTENSION_LOADER =
             ExtensionLoader {
                 Class.forName("androidx.media3.decoder.midi.MidiExtractor").asSubclass(
@@ -137,14 +127,9 @@ class GramophoneExtractorsFactory : ExtractorsFactory {
             0 -> extractors.add(Ac3Extractor())
             1 -> extractors.add(Ac4Extractor())
             2 -> extractors.add(AdtsExtractor(this.adtsFlags or (if (this.constantBitrateSeekingEnabled) AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING else 0) or (if (this.constantBitrateSeekingAlwaysEnabled) AdtsExtractor.FLAG_ENABLE_CONSTANT_BITRATE_SEEKING_ALWAYS else 0)))
-            4 -> {
-                val flacExtractor = FLAC_EXTENSION_LOADER.getExtractor(this.flacFlags)
-                if (flacExtractor != null) {
-                    extractors.add(flacExtractor)
-                } else {
-                    extractors.add(FlacExtractor(this.flacFlags))
-                }
-            }
+            // Keep compressed frames and STREAMINFO through extraction. The
+            // preferred LibflacAudioRenderer decodes directly to integer PCM.
+            4 -> extractors.add(FlacExtractor(this.flacFlags))
 
             6 -> extractors.add(
                 MatroskaExtractor(

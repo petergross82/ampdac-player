@@ -1,6 +1,7 @@
 #include <jni.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <mutex>
 
 #include <sys/ioctl.h>
@@ -98,7 +99,9 @@ Java_org_nift4_gramophone_hificore_AmpdacNative_configurePcm(
     config.channels = static_cast<uint8_t>(channels);
     config.format = static_cast<ampdac_pcm_format>(format);
     config.volume = volume;
-    return static_cast<jint>(ampdac_configure_pcm(session_of(handle), &config));
+    const auto status = ampdac_configure_pcm_ex(session_of(handle), &config, AMPDAC_PCM_STRICT);
+    if (status == AMPDAC_OK) ampdac_log_line("PCM policy: strict, unity gain");
+    return static_cast<jint>(status);
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -129,6 +132,42 @@ Java_org_nift4_gramophone_hificore_AmpdacNative_write(
 extern "C" JNIEXPORT jint JNICALL
 Java_org_nift4_gramophone_hificore_AmpdacNative_drop(JNIEnv *, jobject, jlong handle) {
     return static_cast<jint>(ampdac_drop(session_of(handle)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_pollDrain(JNIEnv *, jobject, jlong handle) {
+    return ampdac_poll_drain(session_of(handle));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_pendingFrames(JNIEnv *, jobject, jlong handle) {
+    auto *session = session_of(handle);
+    ampdac_integrity_stats stats{};
+    ampdac_negotiated format{};
+    if (ampdac_get_integrity(session, &stats) != AMPDAC_OK ||
+        ampdac_negotiated_format(session, &format) != AMPDAC_OK ||
+        !format.channels || !format.subslot_bytes) return 0;
+    // A 24-bit source can occupy either six or eight wire bytes per frame.
+    return static_cast<jlong>(stats.pending_wire_bytes / (format.channels * format.subslot_bytes));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_nift4_gramophone_hificore_AmpdacNative_diagnostics(JNIEnv *env, jobject, jlong handle) {
+    auto *session = session_of(handle);
+    ampdac_stream_stats stats{};
+    ampdac_integrity_stats usb{};
+    if (ampdac_get_stats(session, &stats) != AMPDAC_OK ||
+        ampdac_get_integrity(session, &usb) != AMPDAC_OK) return nullptr;
+    char line[384];
+    std::snprintf(line, sizeof line,
+        "ring=%u/%uB pending=%lluB feedback=%.2fHz underruns=%llu missingFrames=%llu "
+        "packetErrors=%llu transferErrors=%llu heldFrames=%llu dropped=%lluB",
+        stats.ring_bytes, stats.ring_capacity, (unsigned long long)usb.pending_wire_bytes,
+        stats.feedback_q16_16 * (8000.0 / 65536.0),
+        (unsigned long long)stats.underrun_count, (unsigned long long)usb.underrun_frames,
+        (unsigned long long)usb.packet_errors, (unsigned long long)usb.transfer_errors,
+        (unsigned long long)usb.held_frames, (unsigned long long)usb.discarded_wire_bytes);
+    return env->NewStringUTF(line);
 }
 
 extern "C" JNIEXPORT void JNICALL

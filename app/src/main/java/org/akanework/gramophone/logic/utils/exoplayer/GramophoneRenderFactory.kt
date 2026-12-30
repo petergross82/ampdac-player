@@ -21,6 +21,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessorChain
@@ -34,6 +35,7 @@ import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.VideoRendererEventListener
+import org.akanework.gramophone.logic.utils.AmpdacUsb
 import org.akanework.gramophone.logic.utils.PostAmpAudioOutputProvider
 import org.akanework.gramophone.logic.utils.ReplayGainAudioProcessor
 import org.nift4.alacdecoder.AlacRenderer
@@ -66,10 +68,19 @@ class GramophoneRenderFactory(
         out: java.util.ArrayList<Renderer>
     ) {
         out.add(AlacRenderer(eventHandler, eventListener, audioSink))
+        // Android may silently decode a 24-bit FLAC as PCM16 and then widen
+        // it to 24 bits. Never fall back to that codec on the strict path.
+        val selector = MediaCodecSelector { mime, secure, tunneling ->
+            if (mime == MimeTypes.AUDIO_FLAC && AmpdacUsb.enabled(context)) {
+                emptyList()
+            } else {
+                mediaCodecSelector.getDecoderInfos(mime, secure, tunneling)
+            }
+        }
         super.buildAudioRenderers(
             context,
             extensionRendererMode,
-            mediaCodecSelector,
+            selector,
             enableDecoderFallback,
             audioSink,
             eventHandler,
@@ -121,6 +132,7 @@ class GramophoneRenderFactory(
         builder.setEnableHighResolutionPcmOutput(pcmEncodingRestrictionLifted)
         builder.setAudioProcessorChain(object : AudioProcessorChain {
             override fun getAudioProcessors(inputFormat: Format): Array<out AudioProcessor> {
+                if (AmpdacUsb.enabled(context)) return emptyArray()
                 rgAp.setRootFormat(inputFormat)
                 return arrayOf(rgAp)
             }
@@ -142,11 +154,19 @@ class GramophoneRenderFactory(
             }
         })
         audioSinkListener(aop)
-        return MyForwardingAudioSink(builder.build())
+        return MyForwardingAudioSink(builder.build(), context)
     }
 
-    inner class MyForwardingAudioSink(sink: AudioSink) : ForwardingAudioSink(sink) {
+    inner class MyForwardingAudioSink(sink: AudioSink, private val context: Context) :
+        ForwardingAudioSink(sink) {
         override fun configure(audioSinkConfig: AudioSink.AudioSinkConfig) {
+            // DefaultAudioSink would otherwise silently convert unsupported PCM to S16.
+            val format = audioSinkConfig.format
+            if (AmpdacUsb.enabled(context) && format.sampleMimeType == MimeTypes.AUDIO_RAW &&
+                !AmpdacAudioOutput.supports(format)
+            ) {
+                throw AudioSink.ConfigurationException("Strict USB output requires stereo integer PCM", format)
+            }
             super.configure(audioSinkConfig)
             configurationListener(audioSinkConfig.format)
         }
